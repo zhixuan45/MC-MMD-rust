@@ -121,9 +121,10 @@ void main() {
 #endif
         sphereColor = mix(vec3(1.0), sphereColor * SphereMul.rgb, SphereMul.a);
         sphereColor = clamp(sphereColor + (sphereColor - vec3(1.0)) * SphereAdd.a, 0.0, 1.0) + SphereAdd.rgb;
-        // SPA 保留黑底加色，但随环境照明衰减；表面 alpha 不变。
+        // SPA 保留黑底加色并按照明余量柔和压缩高光肩部，避免亮色贴图顶爆死白；表面 alpha 不变。
         vec3 sphereResult = SphereMode == 1 ? finalColor * sphereColor
-                : finalColor + sphereColor * toonSurfaceIllumination;
+                : toonAddHighlight(finalColor, max(sphereColor, vec3(0.0)) * toonSurfaceIllumination, toonSurfaceIllumination)
+                  + min(sphereColor, vec3(0.0)) * toonSurfaceIllumination;
         finalColor = mix(finalColor, sphereResult, sphereStrength);
     }
     finalColor = toonApplyShadowBrightness(finalColor, albedo, toonSurfaceShadowMask);

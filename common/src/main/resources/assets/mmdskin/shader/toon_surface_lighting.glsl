@@ -49,6 +49,23 @@ float saturate(float value) {
     return clamp(value, 0.0, 1.0);
 }
 
+// 随表面已有亮度余量衰减高光/SPA 加色，并在接近上限时柔和压缩肩部，避免亮色区域顶爆纯白。
+vec3 toonAddHighlight(vec3 base, vec3 addition, vec3 envelope) {
+    vec3 safeAdd = max(addition, vec3(0.0));
+    vec3 safeBase = max(base, vec3(0.0));
+    vec3 limit = max(max(envelope, safeBase), vec3(1.0));
+    vec3 b = safeBase / limit;
+    vec3 a = safeAdd / limit;
+    vec3 weighted = a / (vec3(1.0) + 0.8 * b + 1.6 * b * b);
+    vec3 x = b + weighted;
+    vec3 knee = max(vec3(0.82), b);
+    vec3 head = max(vec3(1.0) - knee, vec3(0.0));
+    vec3 excess = max(x - knee, vec3(0.0)) / max(head, vec3(0.0001));
+    vec3 compressed = min(x, knee) + head * (excess / (vec3(1.0) + excess));
+    vec3 hasAddition = step(vec3(1e-6), safeAdd);
+    return mix(base, compressed * limit, hasAddition);
+}
+
 float toonShaderFlatnessAmount() {
     return (UsePackLighting || ToonGenericEnvironment) ? saturate(ToonShaderFlatness) : 0.0;
 }
@@ -199,7 +216,8 @@ vec3 shadeToonSurface(vec3 albedo, vec3 n, vec3 light, vec3 p, vec3 illumination
     float litMask = smoothstep(0.0, 0.1, ramp);
     float detailStrength = 1.0 - toonShaderFlatnessAmount();
 #ifdef TOON_MATERIAL_LIGHTING
-    surface = max(vec3(0.0), surface + MaterialSpecular * highlight * SpecularIntensity * litMask * detailStrength);
+    vec3 specularContribution = max(MaterialSpecular, vec3(0.0)) * (highlight * SpecularIntensity * litMask * detailStrength);
+    surface = toonAddHighlight(surface, specularContribution, vec3(1.0));
 #else
     surface = mix(surface, vec3(1.0), saturate(highlight * SpecularIntensity * litMask * detailStrength));
 #endif

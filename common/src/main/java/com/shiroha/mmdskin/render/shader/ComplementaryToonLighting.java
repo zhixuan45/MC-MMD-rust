@@ -93,7 +93,7 @@ final class ComplementaryToonLighting {
                 + before + "\nupVec = normalize(gbufferModelView[1].xyz);\n"
                 + "northVec = normalize(gbufferModelView[2].xyz); eastVec = normalize(gbufferModelView[0].xyz);\n"
                 + "sunVec = " + sun.group(1) + ";\n"
-                + "normal = n; texCoord = texCoord0; lmCoord = ToonLightmap; glColor = vec4(1.0);\n"
+                + "normal = n; texCoord = texCoord0; lmCoord = clamp((ToonLightmap - vec2(0.03125)) * 1.06667, vec2(0.0), vec2(0.9, 1.0)); glColor = vec4(1.0);\n"
                 + after + "\nfloat ndl = max(dot(n, lightVec), 0.0);\n"
                 + (sunlight ? "toonPrepareSunlight(sunVec, lightVec, upVec);\n" : "")
                 + "float band = toonDiffuseRamp(ndl);\n"
