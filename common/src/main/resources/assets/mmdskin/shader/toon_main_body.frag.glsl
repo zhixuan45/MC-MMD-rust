@@ -106,7 +106,11 @@ void main() {
     finalColor = mmdFxMaterialLight(finalColor, albedo, normal, viewPos, lightDir, texCoord0, toonSurfaceIllumination);
     float sphereStrength = (UsePackLighting || ToonGenericEnvironment)
             ? 1.0 - saturate(ToonShaderSphereSuppression) : 1.0;
-    if ((SphereMode == 1 || SphereMode == 2) && sphereStrength > 0.0) {
+    // 当底色接近纯黑（如珍珠等全靠 SPA 着色的材质）时，球面贴图即为唯一表面颜色，不应随球面抑制压黑。
+    float effectiveSphereStrength = SphereMode == 2
+            ? mix(1.0, sphereStrength, smoothstep(0.0, 0.15, max(albedo.r, max(albedo.g, albedo.b))))
+            : sphereStrength;
+    if ((SphereMode == 1 || SphereMode == 2) && effectiveSphereStrength > 0.0) {
         // 纹理解码已经翻转 Y；视空间法线映射让球面效果随视角变化。
 #ifdef MMD_BATCH_MATERIALS
         vec2 halfTexel = 0.5 / vec2(mmdSphereSize());
@@ -125,7 +129,7 @@ void main() {
         vec3 sphereResult = SphereMode == 1 ? finalColor * sphereColor
                 : toonAddHighlight(finalColor, max(sphereColor, vec3(0.0)) * toonSurfaceIllumination, toonSurfaceIllumination)
                   + min(sphereColor, vec3(0.0)) * toonSurfaceIllumination;
-        finalColor = mix(finalColor, sphereResult, sphereStrength);
+        finalColor = mix(finalColor, sphereResult, effectiveSphereStrength);
     }
     finalColor = toonApplyShadowBrightness(finalColor, albedo, toonSurfaceShadowMask);
     // 合并眼瞳遮罩与线性空间发光。

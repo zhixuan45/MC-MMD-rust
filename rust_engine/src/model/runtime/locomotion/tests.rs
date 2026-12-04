@@ -519,3 +519,132 @@ fn flat_ground_walk_and_sprint_track_ground_without_early_release_or_crouch() {
         );
     }
 }
+
+#[test]
+fn sprint_lean_reduces_smoothly_for_tall_and_upscaled_models() {
+    let target_deg = |head_height: f32, avg_reach: f32, scale: f32| {
+        let (hf, pf) = lean_factors(head_height, avg_reach, scale);
+        46.5 * (hf * pf).clamp(0.45, 1.06)
+    };
+    let std_lean = target_deg(REF_BODY_HEIGHT, REF_LEG_REACH, 0.09);
+    let tall_lean = target_deg(24.0, REF_LEG_REACH * (24.0 / REF_BODY_HEIGHT), 0.09);
+    let giant_lean = target_deg(32.0, REF_LEG_REACH * (32.0 / REF_BODY_HEIGHT), 0.09);
+    let upscaled_lean = target_deg(REF_BODY_HEIGHT, REF_LEG_REACH, 0.18);
+
+    assert!((std_lean - 46.5).abs() < 0.2, "std_lean={std_lean}");
+    assert!(
+        tall_lean < std_lean - 8.0 && tall_lean > 28.0,
+        "expected tall model lean in (28, 38.5), got {tall_lean}"
+    );
+    assert!(
+        giant_lean < tall_lean - 4.0 && giant_lean > 20.0,
+        "expected giant model lean < tall_lean and > 20, got {giant_lean}"
+    );
+    assert!(
+        (upscaled_lean - giant_lean).abs() < 0.5,
+        "upscaled 2x model ({upscaled_lean}) should match 2x tall rig ({giant_lean})"
+    );
+}
+
+#[test]
+fn adapt_body_lean_applies_smaller_lean_to_tall_skeleton() {
+    use crate::skeleton::BoneLink;
+
+    let build_rig = |height_scale: f32| {
+        let mut bones = BoneManager::new();
+        let mut center = BoneLink::new("センター".to_string());
+        center.initial_position = Vec3::new(0.0, 9.0 * height_scale, 0.0);
+        bones.add_bone(center); // 0
+
+        let mut upper = BoneLink::new("上半身".to_string());
+        upper.parent_index = 0;
+        upper.initial_position = Vec3::new(0.0, 10.5 * height_scale, 0.0);
+        bones.add_bone(upper); // 1
+
+        let mut neck = BoneLink::new("首".to_string());
+        neck.parent_index = 1;
+        neck.initial_position = Vec3::new(0.0, 14.8 * height_scale, 0.0);
+        bones.add_bone(neck); // 2
+
+        let mut head = BoneLink::new("頭".to_string());
+        head.parent_index = 2;
+        head.initial_position = Vec3::new(0.0, REF_BODY_HEIGHT * height_scale, 0.0);
+        bones.add_bone(head); // 3
+
+        let mut l_hip = BoneLink::new("左足".to_string());
+        l_hip.parent_index = 0;
+        l_hip.initial_position = Vec3::new(0.9, 9.0 * height_scale, 0.0);
+        bones.add_bone(l_hip); // 4
+
+        let mut r_hip = BoneLink::new("右足".to_string());
+        r_hip.parent_index = 0;
+        r_hip.initial_position = Vec3::new(-0.9, 9.0 * height_scale, 0.0);
+        bones.add_bone(r_hip); // 5
+
+        bones.build_hierarchy();
+        bones.compute_animated_transforms(false);
+
+        let (upper_idx, neck_idx, l_hip_idx, r_hip_idx) = (1usize, 2usize, 4usize, 5usize);
+        let left = FootRig {
+            control: 0,
+            hip: l_hip_idx,
+            toe: None,
+            reach: REF_LEG_REACH * height_scale,
+            rest_y: 0.5,
+            rest_z_offset: REF_REST_ANKLE_Z_OFFSET,
+            control_inherits_center: false,
+        };
+        let right = FootRig {
+            control: 0,
+            hip: r_hip_idx,
+            toe: None,
+            reach: REF_LEG_REACH * height_scale,
+            rest_y: 0.5,
+            rest_z_offset: REF_REST_ANKLE_Z_OFFSET,
+            control_inherits_center: false,
+        };
+        (bones, left, right, upper_idx, neck_idx, l_hip_idx, r_hip_idx)
+    };
+
+    let measure_lean = |height_scale: f32| {
+        let (mut bones, left, right, upper_idx, neck_idx, l_hip_idx, r_hip_idx) =
+            build_rig(height_scale);
+        let mut state = LocomotionState::default();
+        let input = LocomotionInput {
+            mode: 3,
+            grounded: true,
+            movement: Vec3::new(0.0, 0.0, 5.612 / 20.0),
+            scale: 0.09,
+            ..Default::default()
+        };
+        for _ in 0..45 {
+            if let Some(b) = bones.get_bone_mut(upper_idx) {
+                b.animation_rotate = Quat::from_rotation_x(35.0_f32.to_radians());
+            }
+            if let Some(b) = bones.get_bone_mut(neck_idx) {
+                b.animation_rotate = Quat::IDENTITY;
+            }
+            bones.compute_animated_transforms(false);
+            state.adapt_body_lean(&input, &mut bones, &left, &right, left.reach, 1.0 / 60.0);
+            bones.compute_animated_transforms(false);
+        }
+        let hip_mid = 0.5
+            * (bones.get_global_transform(l_hip_idx).w_axis.truncate()
+                + bones.get_global_transform(r_hip_idx).w_axis.truncate());
+        let neck_pos = bones.get_global_transform(neck_idx).w_axis.truncate();
+        (neck_pos.z - hip_mid.z)
+            .atan2(neck_pos.y - hip_mid.y)
+            .to_degrees()
+    };
+
+    let std_lean = measure_lean(1.0);
+    let tall_lean = measure_lean(1.8);
+    assert!(
+        std_lean > 40.0 && std_lean < 49.0,
+        "expected standard rig lean ~42..48 deg, got {std_lean:.1}"
+    );
+    assert!(
+        tall_lean < std_lean - 10.0 && tall_lean > 22.0,
+        "expected tall rig (1.8x) lean noticeably smaller than standard ({std_lean:.1}), got {tall_lean:.1}"
+    );
+}

@@ -47,6 +47,8 @@ class ToonHighlightHeadroomTest {
 
         assertTrue(mainBody.contains("toonAddHighlight(finalColor, max(sphereColor, vec3(0.0)) * toonSurfaceIllumination, toonSurfaceIllumination)"),
                 "SphereMode == 2 SPA highlight should use illumination-bounded headroom attenuation");
+        assertTrue(mainBody.contains("mix(1.0, sphereStrength, smoothstep(0.0, 0.15, max(albedo.r, max(albedo.g, albedo.b))))"),
+                "Black-albedo SPA-only materials must preserve full sphere contribution under ToonShaderSphereSuppression");
         assertFalse(mainBody.contains(": finalColor + sphereColor * toonSurfaceIllumination;"),
                 "Unbounded SPA addition must not remain in toon_main_body.frag.glsl");
     }

@@ -836,6 +836,21 @@ fn stride_scale_for(reach: f32, world_scale: f32, max_extent_z: f32, mode: i32) 
     leg_ratio.min(world_cap)
 }
 
+fn lean_factors(head_height: f32, avg_reach: f32, scale: f32) -> (f32, f32) {
+    let head_height = head_height.max(4.0);
+    // Scale-aware effective height relative to canonical 0.09 block scale so both tall PMX
+    // rigs and user-upscaled models reduce their forward lean proportionally.
+    let effective_height = (head_height * (scale / 0.09).max(0.1)).max(4.0);
+    let leg_prop = (avg_reach / head_height) / (REF_LEG_REACH / REF_BODY_HEIGHT);
+    let height_factor = (REF_BODY_HEIGHT / effective_height)
+        .powf(0.70)
+        .clamp(0.45, 1.10);
+    let prop_factor = (1.0 / leg_prop.clamp(0.82, 1.22))
+        .powf(0.35)
+        .clamp(0.90, 1.10);
+    (height_factor, prop_factor)
+}
+
 /// Adapt torso forward lean to the model's body height, leg-to-height proportion, and rig layout
 /// (also compensating older models that lack a `腰` bone) while keeping the head level.
 impl LocomotionState {
@@ -907,13 +922,11 @@ impl LocomotionState {
         };
 
         let speed = input.movement.x.hypot(input.movement.z) * 20.0;
-        let leg_prop = (avg_reach / head_height) / (REF_LEG_REACH / REF_BODY_HEIGHT);
-        let height_factor = (REF_BODY_HEIGHT / head_height).powf(0.18).clamp(0.88, 1.12);
-        let prop_factor = (1.0 / leg_prop.clamp(0.82, 1.22)).powf(0.35).clamp(0.90, 1.10);
+        let (height_factor, prop_factor) = lean_factors(head_height, avg_reach, input.scale);
         let target_lean_deg = if input.mode == 3 {
-            // Calibrated to 45 deg clockwise forward from the vertical height axis on tall HSR rigs
-            // (e.g. Zhenzhu: 46.5 * 0.960 ~= 44.7 deg), scaling smoothly by height and leg ratio.
-            let body_factor = (height_factor * prop_factor).clamp(0.88, 1.05);
+            // Scale sprint forward lean down smoothly as effective height grows so tall or
+            // upscaled rigs stay balanced instead of pitching forward excessively.
+            let body_factor = (height_factor * prop_factor).clamp(0.45, 1.06);
             46.5 * body_factor * (speed / 5.612).clamp(0.55, 1.06)
         } else {
             // Keep walk posture close to the authored clip; only apply subtle body-proportion tuning.
@@ -925,7 +938,7 @@ impl LocomotionState {
         } else {
             1.0
         };
-        let desired_delta = ((target_lean_deg - current_lean_deg) * lever_gain).clamp(-20.0, 20.0);
+        let desired_delta = ((target_lean_deg - current_lean_deg) * lever_gain).clamp(-28.0, 22.0);
         self.lean_delta = smooth(self.lean_delta, desired_delta, 10.0, dt);
         if self.lean_delta.abs() < 0.05 {
             return false;
