@@ -58,6 +58,15 @@ public final class ClientRenderRuntime {
         }
         NativeRenderBackendPort nativeRenderBackendPort = nativeRuntimePort;
         PlatformCapabilityPort platformCapabilityPort = nativeRuntimePort;
+        try {
+            var mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc != null && mc.gameDirectory != null) {
+                nativeRenderBackendPort.setLodCacheDir(
+                        mc.gameDirectory.toPath().resolve("cache/mmdskin/lod").toString());
+            }
+        } catch (Throwable ignored) {
+            // Headless 或测试环境无 Minecraft 实例时跳过磁盘缓存目录设置
+        }
         this.renderBackendRegistry = new RenderBackendRegistry(nativeRenderBackendPort, platformCapabilityPort, runtimeConfigPort);
         TextureRepository.Init();
         this.renderBackendRegistry.initialize();

@@ -21,7 +21,7 @@ import java.util.Objects;
 public class AnimationStateManager {
 
     private static final float TRANSITION_TIME = 0.25f;
-    private static final float SPRINT_STOP_ENTER_TRANSITION_TIME = 0.10f;
+    private static final float SPRINT_STOP_ENTER_TRANSITION_TIME = 0.16f;
     private static final float SPRINT_STOP_EXIT_TRANSITION_TIME = 0.16f;
     private static final long SPRINT_STOP_DURATION_MS = 733L;
     private static final long SPRINT_MIN_HOLD_MS = 180L;

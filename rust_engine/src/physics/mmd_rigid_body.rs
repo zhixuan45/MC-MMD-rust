@@ -232,6 +232,12 @@ fn collides_with_skirt_dynamic_body(body: &PmxRigidBody, rigid_bodies: &[PmxRigi
 }
 
 pub(super) fn is_skirt_or_lower_garment(body: &PmxRigidBody) -> bool {
+    !is_tail_dynamic_part(body)
+        && !has_non_skirt_local_semantics(&body.local_name.to_lowercase())
+        && (is_garment_name(&body.local_name) || is_garment_name(&body.universal_name))
+}
+
+pub(super) fn is_garment_name(name: &str) -> bool {
     const PART_NAMES: &[&str] = &[
         "裙",
         "スカート",
@@ -257,14 +263,8 @@ pub(super) fn is_skirt_or_lower_garment(body: &PmxRigidBody) -> bool {
         "燕尾",
         "flap",
     ];
-    let local = body.local_name.to_lowercase();
-    let universal = body.universal_name.to_lowercase();
-    // 尾巴具有独立动态特性，必须排除在裙摆下装分类之外
-    if is_tail_dynamic_part(body) || has_non_skirt_local_semantics(&local) {
-        return false;
-    }
-    PART_NAMES.iter().any(|part| local.contains(part))
-        || PART_NAMES.iter().any(|part| universal.contains(part))
+    let lower = name.to_ascii_lowercase();
+    PART_NAMES.iter().any(|part| lower.contains(part))
 }
 
 pub(super) fn has_non_skirt_local_semantics(name: &str) -> bool {

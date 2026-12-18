@@ -22,6 +22,7 @@ fn model() -> MmdModel {
             position: Vec3::new(0.0, 3.0 + index as f32, 0.0),
             normal: Vec3::Y,
             uv: Vec2::ZERO,
+            edge_scale: 1.0,
         });
         model.weights.push(VertexWeight::Bdef1 { bone: index as i32 });
     }

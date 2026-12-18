@@ -17,6 +17,7 @@ const MAX_BODY_OFFSET: f32 = 0.30;
 /// Canonical reference rig dimensions (Grass Wonder baseline) used for proportional retargeting.
 const REF_LEG_REACH: f32 = 8.92;
 const REF_BODY_HEIGHT: f32 = 16.16;
+const SPRINT_LEAN_DEG: f32 = 28.0;
 const REF_REST_ANKLE_Z_OFFSET: f32 = -0.33;
 /// Maximum single-foot horizontal extent from model origin in world blocks (2.0 blocks total span).
 const MAX_FOOT_EXTENT_BLOCKS: f32 = 1.0;
@@ -116,6 +117,7 @@ pub(super) struct LocomotionState {
     pelvis: f32,
     stride_scale: f32,
     lean_delta: f32,
+    transition_lean: f32,
     feet: [FootContact; 2],
 }
 
@@ -208,12 +210,22 @@ impl LocomotionState {
         }
     }
 
+    // animation_input_pose 在足部与身高校正之前保存，校正量需以相同的混合权重单独淡出。
+    pub(super) fn capture_transition_lean(&mut self) {
+        self.transition_lean = self.lean_delta;
+    }
+
+    pub(super) fn blend_transition_lean(&mut self, weight: f32) {
+        self.lean_delta = self.transition_lean * (1.0 - weight);
+    }
+
     pub(super) fn clear_terrain(&mut self) {
         self.tread = None;
         self.terrain_tick = None;
         self.step = None;
         self.pelvis = 0.0;
         self.lean_delta = 0.0;
+        self.transition_lean = 0.0;
         self.feet = [FootContact::default(); 2];
     }
 
@@ -330,6 +342,7 @@ impl LocomotionState {
         input: &LocomotionInput,
         bones: &mut BoneManager,
         dt: f32,
+        blending: bool,
     ) -> bool {
         let Some(center) = bones
             .find_bone_by_name("センター")
@@ -391,7 +404,7 @@ impl LocomotionState {
                 if retargeted {
                     bones.compute_animated_transforms(false);
                 }
-                if input.grounded {
+                if input.grounded && !blending {
                     if self.adapt_body_lean(input, bones, left, right, avg_reach, dt) {
                         bones.compute_animated_transforms(false);
                         retargeted = true;
@@ -400,7 +413,19 @@ impl LocomotionState {
             }
         } else {
             self.stride_scale = 1.0;
-            self.lean_delta = smooth(self.lean_delta, 0.0, 10.0, dt);
+        }
+        // 过渡中只应用上一动作剩余的修正，避免从半混合的姿态估算新动作的前倾。
+        if input.mode < 2 || blending || !input.grounded {
+            if !blending {
+                self.lean_delta = smooth(self.lean_delta, 0.0, 14.0, dt);
+            }
+            if self.lean_delta.abs() >= 0.05 {
+                if let Some((pivot, neck)) = lean_bones(bones) {
+                    apply_lean(bones, pivot, neck, self.lean_delta);
+                    bones.compute_animated_transforms(false);
+                    retargeted = true;
+                }
+            }
         }
         let mut goals = [None; 2];
         for (side, rig) in rigs.iter().enumerate() {
@@ -851,8 +876,24 @@ fn lean_factors(head_height: f32, avg_reach: f32, scale: f32) -> (f32, f32) {
     (height_factor, prop_factor)
 }
 
-/// Adapt torso forward lean to the model's body height, leg-to-height proportion, and rig layout
-/// (also compensating older models that lack a `腰` bone) while keeping the head level.
+fn lean_bones(bones: &BoneManager) -> Option<(usize, usize)> {
+    let pivot = bones
+        .find_bone_by_name("上半身")
+        .or_else(|| bones.find_bone_by_name("腰"))?;
+    let neck = bones.find_bone_by_name("首")?;
+    (stable_frame(bones, pivot) && stable_frame(bones, neck)).then_some((pivot, neck))
+}
+
+fn apply_lean(bones: &mut BoneManager, pivot: usize, neck: usize, delta_deg: f32) {
+    let delta = delta_deg.to_radians();
+    if let Some(bone) = bones.get_bone_mut(pivot) {
+        bone.animation_rotate = Quat::from_rotation_x(delta) * bone.animation_rotate;
+    }
+    if let Some(bone) = bones.get_bone_mut(neck) {
+        bone.animation_rotate = Quat::from_rotation_x(-0.85 * delta) * bone.animation_rotate;
+    }
+}
+
 impl LocomotionState {
     fn adapt_body_lean(
         &mut self,
@@ -865,17 +906,7 @@ impl LocomotionState {
     ) -> bool {
         // Pivot on `上半身` when available so hip/leg roots and waist-cancel bones (`腰キャンセル`)
         // remain completely undisturbed and cannot introduce planted-foot slip.
-        let Some(pivot) = bones
-            .find_bone_by_name("上半身")
-            .or_else(|| bones.find_bone_by_name("腰"))
-            .filter(|&idx| stable_frame(bones, idx))
-        else {
-            return false;
-        };
-        let Some(neck) = bones
-            .find_bone_by_name("首")
-            .filter(|&idx| stable_frame(bones, idx))
-        else {
+        let Some((pivot, neck)) = lean_bones(bones) else {
             return false;
         };
         let head_height = bones
@@ -886,8 +917,7 @@ impl LocomotionState {
             .unwrap_or(REF_BODY_HEIGHT)
             .max(4.0);
 
-        // For sprint (`mode == 3`), measure actual world-space whole-torso silhouette from
-        // hip midpoint to neck so every rig achieves a bold, consistent ~30-32 deg sprint diagonal.
+        // For sprint, measure the whole torso from hip midpoint to neck.
         // For walk (`mode == 2`), measure `pivot -> neck` relative to rest pose to keep walk intact.
         let base_rest = bones
             .get_bone(pivot)
@@ -927,7 +957,7 @@ impl LocomotionState {
             // Scale sprint forward lean down smoothly as effective height grows so tall or
             // upscaled rigs stay balanced instead of pitching forward excessively.
             let body_factor = (height_factor * prop_factor).clamp(0.45, 1.06);
-            46.5 * body_factor * (speed / 5.612).clamp(0.55, 1.06)
+            SPRINT_LEAN_DEG * body_factor * (speed / 5.612).clamp(0.55, 1.06)
         } else {
             // Keep walk posture close to the authored clip; only apply subtle body-proportion tuning.
             let walk_target = 8.0 * height_factor * prop_factor * (speed / 4.317).clamp(0.45, 1.08);
@@ -939,17 +969,13 @@ impl LocomotionState {
             1.0
         };
         let desired_delta = ((target_lean_deg - current_lean_deg) * lever_gain).clamp(-28.0, 22.0);
-        self.lean_delta = smooth(self.lean_delta, desired_delta, 10.0, dt);
+        // 跑步只追踪平均姿态，保留每次蹬地时模板中的俯仰变化。
+        let response = if input.mode == 3 { 5.0 } else { 10.0 };
+        self.lean_delta = smooth(self.lean_delta, desired_delta, response, dt);
         if self.lean_delta.abs() < 0.05 {
             return false;
         }
-        let delta_rad = self.lean_delta.to_radians();
-        if let Some(bone) = bones.get_bone_mut(pivot) {
-            bone.animation_rotate = Quat::from_rotation_x(delta_rad) * bone.animation_rotate;
-        }
-        if let Some(bone) = bones.get_bone_mut(neck) {
-            bone.animation_rotate = Quat::from_rotation_x(-0.85 * delta_rad) * bone.animation_rotate;
-        }
+        apply_lean(bones, pivot, neck, self.lean_delta);
         true
     }
 }

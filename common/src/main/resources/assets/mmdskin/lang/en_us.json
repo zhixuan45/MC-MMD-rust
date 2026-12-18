@@ -101,7 +101,7 @@
   "gui.mmdskin.mod_settings.toon_eye_emission": "Eye glow strength",
   "gui.mmdskin.mod_settings.toon_eye_emission.tooltip": "0 disables glow; 100 is normal. Named iris materials glow; shared or unnamed eye textures are ignored. Bloom halo depends on the shader pack.",
   "gui.mmdskin.mod_settings.toon_skin_emission": "Skin Soft Glow",
-  "gui.mmdskin.mod_settings.toon_skin_emission.tooltip": "Adds a soft self-illumination glow to detected skin materials (face, skin, body, etc., automatically excluding eyes, hair, clothing, and blush/shadow overlays). Computed in linear space with highlight rolloff to prevent blowout. 0% disables it (default).",
+  "gui.mmdskin.mod_settings.toon_skin_emission.tooltip": "Turns detected skin materials (face, skin, body, etc., automatically excluding eyes, hair, clothing, and blush/shadow overlays) into a soft whole luminous volume with subtle camera-facing multi-scale diffusion in linear space and highlight headroom protection to prevent blowout. 0% disables it (default).",
   "gui.mmdskin.mod_settings.toon_rim_power": "Rim Power",
   "gui.mmdskin.mod_settings.toon_rim_power.tooltip": "Rim light sharpness (1-10), higher values create sharper edges",
   "gui.mmdskin.mod_settings.toon_rim_intensity": "Rim Intensity",

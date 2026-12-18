@@ -22,6 +22,7 @@ fn fixture() -> MmdModel {
         position,
         normal: Vec3::Y,
         uv: glam::Vec2::ZERO,
+        edge_scale: 1.0,
     })
     .collect();
     model.indices = vec![0, 1, 2];

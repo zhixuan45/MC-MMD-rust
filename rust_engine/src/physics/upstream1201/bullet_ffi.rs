@@ -138,6 +138,13 @@ mod ffi {
         pub fn u120_bw_rigid_body_set_kinematic(rb: *mut U120_BW_RigidBody, kinematic: bool);
         pub fn u120_bw_rigid_body_get_mass(rb: *mut U120_BW_RigidBody) -> c_float;
         pub fn u120_bw_rigid_body_clear_forces(rb: *mut U120_BW_RigidBody);
+        pub fn u120_bw_rigid_body_reset_motion(rb: *mut U120_BW_RigidBody);
+        pub fn u120_bw_rigid_body_apply_torque(
+            rb: *mut U120_BW_RigidBody,
+            x: c_float,
+            y: c_float,
+            z: c_float,
+        );
         pub fn u120_bw_rigid_body_apply_central_force(
             rb: *mut U120_BW_RigidBody,
             x: c_float,
@@ -410,6 +417,14 @@ impl BulletRigidBody {
 
     pub fn clear_forces(&self) {
         unsafe { ffi::u120_bw_rigid_body_clear_forces(self.ptr) }
+    }
+
+    pub(super) fn reset_motion(&self) {
+        unsafe { ffi::u120_bw_rigid_body_reset_motion(self.ptr) }
+    }
+
+    pub(super) fn apply_torque(&self, torque: glam::Vec3) {
+        unsafe { ffi::u120_bw_rigid_body_apply_torque(self.ptr, torque.x, torque.y, torque.z) }
     }
 
     pub fn apply_central_force(&self, x: f32, y: f32, z: f32) {

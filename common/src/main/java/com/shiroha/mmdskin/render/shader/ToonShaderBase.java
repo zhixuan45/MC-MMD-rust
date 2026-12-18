@@ -101,6 +101,7 @@ public abstract class ToonShaderBase {
     protected int outlinePositionLocation = -1;
     protected int outlineNormalLocation = -1;
     protected int outlineUvLocation = -1;
+    protected int outlineEdgeScaleLocation = -1;
 
     protected abstract String getMainVertexShader();
 
@@ -131,10 +132,11 @@ public abstract class ToonShaderBase {
         try {
             Programs programs = variants.get(key);
             if (programs == null) {
+                var fxProgram = effects == null ? com.shiroha.mmdskin.render.effectpack.FxProgram.EMPTY : effects.program();
                 String fragment = outputSource(com.shiroha.mmdskin.render.effectpack.FxShaderSource.apply(MAIN_FRAGMENT_SHADER_BODY,
-                        effects == null ? com.shiroha.mmdskin.render.effectpack.FxProgram.EMPTY : effects.program()), profile);
+                        fxProgram), profile);
                 int main = 0;
-                if (supportsBatchProfile(profile.id()) && TranslucentBatchShader.supported()) {
+                if (!fxProgram.hasStylePack() && supportsBatchProfile(profile.id()) && TranslucentBatchShader.supported()) {
                     main = compileProgram(getMainVertexShader(), TranslucentBatchShader.source(fragment),
                             getShaderName() + "主着色器/材质批量/" + key);
                     if (main != 0) TranslucentBatchShader.register(main);
@@ -147,7 +149,9 @@ public abstract class ToonShaderBase {
                     failedVariants.add(key);
                     return false;
                 }
-                int outline = compileProgram(getOutlineVertexShader(), outlineSource(OUTLINE_FRAGMENT_SHADER_BODY, profile),
+                String outlineVert = com.shiroha.mmdskin.render.effectpack.FxShaderSource.applyOutlineVertex(getOutlineVertexShader(), fxProgram);
+                String outlineFrag = outlineSource(com.shiroha.mmdskin.render.effectpack.FxShaderSource.applyOutline(OUTLINE_FRAGMENT_SHADER_BODY, fxProgram), profile);
+                int outline = compileProgram(outlineVert, outlineFrag,
                         getShaderName() + "描边着色器/" + key);
                 if (outline == 0) {
                     TranslucentBatchShader.forget(main);
@@ -187,6 +191,7 @@ public abstract class ToonShaderBase {
         return body.replace("#version 330 core", "#version 330 core"
                         + (LIGHTING_DEBUG_MODE == 0 ? "" : "\n#define TOON_LIGHTING_DEBUG " + LIGHTING_DEBUG_MODE))
                 .replace("/* MMD_FX_MATERIAL */", com.shiroha.mmdskin.render.effectpack.FxShaderSource.DISABLED)
+                .replace("/* MMD_FX_STYLEPACK */", com.shiroha.mmdskin.render.effectpack.FxShaderSource.STYLEPACK_DISABLED)
                 .replace("/* MMD_FX_COLOR */", com.shiroha.mmdskin.render.effectpack.FxEffect.IDENTITY)
                 .replace("/* TOON_SURFACE_LIGHTING */", SURFACE_LIGHTING)
                 .replace("/* TOON_OUTPUT_DECLARATIONS */", profile.fragmentDeclarations())
@@ -204,6 +209,7 @@ public abstract class ToonShaderBase {
 
     static String outlineSource(String body, ToonOutputProfile profile) {
         return body.replace("/* TOON_SURFACE_LIGHTING */", SURFACE_LIGHTING)
+                .replace("/* MMD_FX_STYLEPACK */", com.shiroha.mmdskin.render.effectpack.FxShaderSource.STYLEPACK_DISABLED)
                 .replace("/* TOON_OUTPUT_DECLARATIONS */", "layout(location = 0) out vec4 outlineColor;\n")
                 .replace("/* TOON_OUTPUT_WRITER */", profile.outlineWriter())
                 .replace("/* TOON_LIGHTING */", profile.lightingSource().isEmpty()
@@ -323,6 +329,7 @@ public abstract class ToonShaderBase {
         outlinePositionLocation = GL46C.glGetAttribLocation(outlineProgram, "Position");
         outlineNormalLocation = GL46C.glGetAttribLocation(outlineProgram, "Normal");
         outlineUvLocation = GL46C.glGetAttribLocation(outlineProgram, "UV0");
+        outlineEdgeScaleLocation = GL46C.glGetAttribLocation(outlineProgram, "EdgeScale");
     }
 
     protected int compileProgram(String vertexSource, String fragmentSource, String name) {
@@ -354,6 +361,7 @@ public abstract class ToonShaderBase {
                     ToonConfig.getInstance().isTransparencyDisabled() ? 1 : 0);
             outlineLighting.upload();
             setOutlinePremultiplied(false);
+            if (outlineMaterialDiffuseLocation >= 0) GL46C.glUniform3f(outlineMaterialDiffuseLocation, 1.0f, 1.0f, 1.0f);
             if (outlineSamplerLocation >= 0) GL46C.glUniform1i(outlineSamplerLocation, 0);
         }
     }
@@ -623,6 +631,7 @@ public abstract class ToonShaderBase {
     public int getOutlinePositionLocation() { return outlinePositionLocation; }
     public int getOutlineNormalLocation() { return outlineNormalLocation; }
     public int getOutlineUvLocation() { return outlineUvLocation; }
+    public int getOutlineEdgeScaleLocation() { return outlineEdgeScaleLocation; }
 
     public boolean isInitialized() { return initialized; }
 
@@ -631,6 +640,7 @@ public abstract class ToonShaderBase {
         com.shiroha.mmdskin.render.material.ToonTransparencyLayers.cleanup();
         com.shiroha.mmdskin.render.outline.OutlineCoverage.release();
         com.shiroha.mmdskin.render.outline.SkinGlowPass.release();
+        com.shiroha.mmdskin.render.outline.StyleDepthPass.release();
         com.shiroha.mmdskin.ui.paperdoll.PaperDollRenderer.releaseCache();
         variants.values().forEach(ToonShaderBase::deletePrograms);
         variants.clear();

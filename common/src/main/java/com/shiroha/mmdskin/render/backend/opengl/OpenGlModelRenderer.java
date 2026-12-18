@@ -16,6 +16,8 @@ import com.shiroha.mmdskin.render.pipeline.GpuTimerQueryPool;
 import com.shiroha.mmdskin.render.pipeline.TranslucentDiagnostics;
 import com.shiroha.mmdskin.render.pipeline.transparency.WorldTransparencyPipeline;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler.TransferKind;
+import com.shiroha.mmdskin.render.policy.MeshLodPolicy;
+import com.shiroha.mmdskin.render.policy.RenderPriorityService;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.render.material.SubMeshDrawHelper;
 import com.shiroha.mmdskin.render.material.TranslucentDrawOrder;
@@ -30,6 +32,8 @@ import org.apache.logging.log4j.Logger;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL46C;
 import org.lwjgl.system.MemoryUtil;
+
+import java.nio.ByteBuffer;
 
 final class OpenGlModelRenderer {
     private static final Logger logger = LogManager.getLogger();
@@ -94,19 +98,30 @@ final class OpenGlModelRenderer {
 
         boolean firstPersonIndexReady = firstPersonView
                 && refreshFirstPersonIndices(target, nativeBackend, modelHandle, deliverStack);
-        target.currentTranslucentOrder = target.translucentOrders.get(isGuiScene, firstPersonIndexReady);
+        boolean localPlayer = entityIn instanceof net.minecraft.world.entity.player.Player player
+                && minecraft.player != null && minecraft.player.getUUID().equals(player.getUUID());
+        double distanceSq = isGuiScene ? 0.0d : RenderPriorityService.get().distanceSqToCamera(entityIn, localPlayer);
+        MeshLodPolicy.Decision lodDecision = MeshLodPolicy.resolveForVertices(
+                target.lodLevelCount, target.vertexCount, distanceSq,
+                localPlayer, firstPersonView, isGuiScene, IRIS.isShadowPass(), IRIS.isShaderPackActive());
+        int activeLod = firstPersonIndexReady ? 0 : Math.min(lodDecision.mainLod(), Math.max(0, target.lodLevelCount - 1));
+        target.currentMainLod = activeLod;
+        target.currentLodDecision = lodDecision;
+
+        target.currentTranslucentOrder = target.translucentOrders.get(isGuiScene, firstPersonIndexReady, activeLod);
         // EBO 与子网格范围必须来自同一份布局；本帧刷新失败时一起回退。
         target.activeIndexBufferObject = firstPersonIndexReady
                 ? target.firstPersonIndexBufferObject
-                : target.indexBufferObject;
+                : (target.lodIndexBuffers != null ? target.lodIndexBuffers[activeLod] : target.indexBufferObject);
 
         updateMaterialMorphIfDirty(target);
 
         long subMeshTimer = RenderPerformanceProfiler.get().startTimer();
         target.subMeshDataBuf.clear();
-        int copiedSubMeshes = nativeBackend.batchGetSubMeshData(
+        int copiedSubMeshes = nativeBackend.batchGetSubMeshDataForLod(
                 modelHandle,
                 target.subMeshDataBuf,
+                activeLod,
                 firstPersonIndexReady);
         RenderPerformanceProfiler.get().recordTransfer(TransferKind.SUB_MESH, (long) copiedSubMeshes * 20L);
         RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_SUB_MESH_FETCH, subMeshTimer);
@@ -378,16 +393,13 @@ final class OpenGlModelRenderer {
         }
 
         target.uv2Buffer.clear();
-        long addr = MemoryUtil.memAddress(target.uv2Buffer);
-        for (int i = 0; i < target.vertexCount; i++) {
-            MemoryUtil.memPutInt(addr + (long) i * 8, blockBrightness);
-            MemoryUtil.memPutInt(addr + (long) i * 8 + 4, skyBrightness);
-        }
-        target.uv2Buffer.position(target.vertexCount * 8);
-        target.uv2Buffer.flip();
+        target.uv2Buffer.putInt(0, blockBrightness);
+        target.uv2Buffer.putInt(4, skyBrightness);
+        target.uv2Buffer.position(0);
+        target.uv2Buffer.limit(8);
         GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.uv2BufferObject);
         GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, 0, target.uv2Buffer);
-        RenderPerformanceProfiler.get().recordTransfer(TransferKind.LIGHT, (long) target.vertexCount * 8L);
+        RenderPerformanceProfiler.get().recordTransfer(TransferKind.LIGHT, 8L);
         target.lastBlockBrightness = blockBrightness;
         target.lastSkyBrightness = skyBrightness;
     }
@@ -449,11 +461,13 @@ final class OpenGlModelRenderer {
             GL46C.glEnableVertexAttribArray(target.uv2Location);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.uv2BufferObject);
             GL46C.glVertexAttribIPointer(target.uv2Location, 2, GL46C.GL_INT, 0, 0);
+            GL46C.glVertexAttribDivisor(target.uv2Location, 1);
         }
         if (target.colorLocation != -1) {
             GL46C.glEnableVertexAttribArray(target.colorLocation);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.colorBufferObject);
             GL46C.glVertexAttribPointer(target.colorLocation, 4, GL46C.GL_FLOAT, false, 0, 0);
+            GL46C.glVertexAttribDivisor(target.colorLocation, 1);
         }
         if (target.positionLocation != -1) {
             GL46C.glEnableVertexAttribArray(target.positionLocation);
@@ -473,11 +487,9 @@ final class OpenGlModelRenderer {
         if (target.uv1Location != -1) {
             GL46C.glEnableVertexAttribArray(target.uv1Location);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.uv1BufferObject);
-            GL46C.glVertexAttribIPointer(target.uv1Location, 2, GL46C.GL_INT, 0, 0);
-            if (RenderSystem.getShader() != null && RenderSystem.getShader().getId() == target.shaderProgram) {
-                GL46C.glVertexAttribIPointer(target.uv1Location, 2, GL46C.GL_INT, 0, target.vertexCount * 8L);
-                GL46C.glVertexAttribDivisor(target.uv1Location, 1);
-            }
+            boolean mcProgram = RenderSystem.getShader() != null && RenderSystem.getShader().getId() == target.shaderProgram;
+            GL46C.glVertexAttribIPointer(target.uv1Location, 2, GL46C.GL_INT, 0, mcProgram ? 8L : 0L);
+            GL46C.glVertexAttribDivisor(target.uv1Location, 1);
         }
 
         GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.activeIndexBufferObject);
@@ -488,6 +500,7 @@ final class OpenGlModelRenderer {
             GL46C.glEnableVertexAttribArray(target.K_uv2Location);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.uv2BufferObject);
             GL46C.glVertexAttribIPointer(target.K_uv2Location, 2, GL46C.GL_INT, 0, 0);
+            GL46C.glVertexAttribDivisor(target.K_uv2Location, 1);
         }
         if (target.K_positionLocation != -1) {
             GL46C.glEnableVertexAttribArray(target.K_positionLocation);
@@ -533,18 +546,20 @@ final class OpenGlModelRenderer {
             // 单次非实例绘制也只读第 0 实例，避免改全局常量属性。
             GL46C.glEnableVertexAttribArray(target.I_uv1Location);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.uv1BufferObject);
-            GL46C.glVertexAttribIPointer(target.I_uv1Location, 2, GL46C.GL_INT, 0, target.vertexCount * 8L);
+            GL46C.glVertexAttribIPointer(target.I_uv1Location, 2, GL46C.GL_INT, 0, 8L);
             GL46C.glVertexAttribDivisor(target.I_uv1Location, 1);
         }
         if (target.I_uv2Location != -1) {
             GL46C.glEnableVertexAttribArray(target.I_uv2Location);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.uv2BufferObject);
             GL46C.glVertexAttribIPointer(target.I_uv2Location, 2, GL46C.GL_INT, 0, 0);
+            GL46C.glVertexAttribDivisor(target.I_uv2Location, 1);
         }
         if (target.I_colorLocation != -1) {
             GL46C.glEnableVertexAttribArray(target.I_colorLocation);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.colorBufferObject);
             GL46C.glVertexAttribPointer(target.I_colorLocation, 4, GL46C.GL_FLOAT, false, 0, 0);
+            GL46C.glVertexAttribDivisor(target.I_colorLocation, 1);
         }
         if (target.I_positionLocation != -1) {
             GL46C.glEnableVertexAttribArray(target.I_positionLocation);
@@ -573,6 +588,15 @@ final class OpenGlModelRenderer {
         int missingTextureId = minecraft.getTextureManager()
                 .getTexture(TextureManager.INTENTIONAL_MISSING_TEXTURE)
                 .getId();
+        boolean firstPerson = GL46C.glGetInteger(GL46C.GL_ELEMENT_ARRAY_BUFFER_BINDING) == target.firstPersonIndexBufferObject;
+        var cpuInputs = TranslucentDrawOrder.Inputs.cpu(
+                target.posBuffer, target.vertexBufferObject, target.vertexCount, target.modelViewMatBuff,
+                target.projMatBuff, target.nativeUpdateRevisionValue(),
+                firstPerson,
+                target.uv0Buffer, target.texcoordBufferObject, target.hasUvMorph);
+        if (!firstPerson && target.lodIndexCpuBuffers != null && target.currentMainLod < target.lodIndexCpuBuffers.length) {
+            cpuInputs = cpuInputs.withIndices(target.lodIndexCpuBuffers[target.currentMainLod], (long) target.currentMainLod);
+        }
         SubMeshDrawHelper.draw(
                 target.subMeshDataBuf,
                 target.subMeshCount,
@@ -589,11 +613,7 @@ final class OpenGlModelRenderer {
                         eyeShader.setEyeMaterialMask(material == null ? 0.0f : material.eyeEmissionMaskMode());
                     }
                 }, target.currentTranslucentOrder,
-                TranslucentDrawOrder.Inputs.cpu(
-                        target.posBuffer, target.vertexBufferObject, target.vertexCount, target.modelViewMatBuff,
-                        target.projMatBuff, target.nativeUpdateRevisionValue(),
-                        GL46C.glGetInteger(GL46C.GL_ELEMENT_ARRAY_BUFFER_BINDING) == target.firstPersonIndexBufferObject,
-                        target.uv0Buffer, target.texcoordBufferObject, target.hasUvMorph));
+                cpuInputs);
         } finally {
             RenderPerformanceProfiler.get().endTimer(target.currentProfileScene.bodySection, timer);
         }
@@ -610,12 +630,21 @@ final class OpenGlModelRenderer {
             GL46C.glDisableVertexAttribArray(target.uv1Location);
             GL46C.glVertexAttribDivisor(target.uv1Location, 0);
         }
-        if (target.uv2Location != -1) GL46C.glDisableVertexAttribArray(target.uv2Location);
-        if (target.colorLocation != -1) GL46C.glDisableVertexAttribArray(target.colorLocation);
+        if (target.uv2Location != -1) {
+            GL46C.glDisableVertexAttribArray(target.uv2Location);
+            GL46C.glVertexAttribDivisor(target.uv2Location, 0);
+        }
+        if (target.colorLocation != -1) {
+            GL46C.glDisableVertexAttribArray(target.colorLocation);
+            GL46C.glVertexAttribDivisor(target.colorLocation, 0);
+        }
         if (target.K_positionLocation != -1) GL46C.glDisableVertexAttribArray(target.K_positionLocation);
         if (target.K_normalLocation != -1) GL46C.glDisableVertexAttribArray(target.K_normalLocation);
         if (target.K_uv0Location != -1) GL46C.glDisableVertexAttribArray(target.K_uv0Location);
-        if (target.K_uv2Location != -1) GL46C.glDisableVertexAttribArray(target.K_uv2Location);
+        if (target.K_uv2Location != -1) {
+            GL46C.glDisableVertexAttribArray(target.K_uv2Location);
+            GL46C.glVertexAttribDivisor(target.K_uv2Location, 0);
+        }
         if (target.I_positionLocation != -1) GL46C.glDisableVertexAttribArray(target.I_positionLocation);
         if (target.I_normalLocation != -1) GL46C.glDisableVertexAttribArray(target.I_normalLocation);
         if (target.I_uv0Location != -1) GL46C.glDisableVertexAttribArray(target.I_uv0Location);
@@ -623,8 +652,14 @@ final class OpenGlModelRenderer {
             GL46C.glDisableVertexAttribArray(target.I_uv1Location);
             GL46C.glVertexAttribDivisor(target.I_uv1Location, 0);
         }
-        if (target.I_uv2Location != -1) GL46C.glDisableVertexAttribArray(target.I_uv2Location);
-        if (target.I_colorLocation != -1) GL46C.glDisableVertexAttribArray(target.I_colorLocation);
+        if (target.I_uv2Location != -1) {
+            GL46C.glDisableVertexAttribArray(target.I_uv2Location);
+            GL46C.glVertexAttribDivisor(target.I_uv2Location, 0);
+        }
+        if (target.I_colorLocation != -1) {
+            GL46C.glDisableVertexAttribArray(target.I_colorLocation);
+            GL46C.glVertexAttribDivisor(target.I_colorLocation, 0);
+        }
         // 先解绑 VAO，再解绑缓冲区，避免污染 VAO 内部的 EBO 绑定
         GL46C.glBindVertexArray(0);
         GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, 0);
@@ -702,7 +737,10 @@ final class OpenGlModelRenderer {
 
             renderToonMainPass(target, minecraft, lightIntensity, light, irisShader, context);
 
-            if (OpenGlModelInstance.toonConfig.isOutlineEnabled() && (context == null || context.allowsOutline())) {
+            var fxRuntime = com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.active();
+            boolean styleActive = fxRuntime != null && fxRuntime.enabled() && fxRuntime.program().hasStylePack();
+            if ((OpenGlModelInstance.toonConfig.isOutlineEnabled() || styleActive)
+                    && (context == null || context.allowsOutline())) {
                 renderOutlinePass(target);
             }
             if (target.shouldRenderPelvisVeil(context)) {
@@ -735,16 +773,45 @@ final class OpenGlModelRenderer {
     }
 
     private static void renderOutlinePass(OpenGlModelInstance target) {
+        MeshLodPolicy.Decision decision = target.currentLodDecision;
+        if (decision != null && decision.skipOutline()) {
+            return;
+        }
+        boolean firstPerson = target.activeIndexBufferObject == target.firstPersonIndexBufferObject;
+        int outlineLod = firstPerson ? 0 : (decision != null
+                ? Math.min(decision.outlineLod(), Math.max(0, target.lodLevelCount - 1))
+                : target.currentMainLod);
+        boolean splitOutline = decision == null || decision.allowSplitOutline();
+        boolean allowSupersampling = decision == null || decision.allowOutlineSupersampling();
+        boolean switchLod = !firstPerson
+                && outlineLod != target.currentMainLod
+                && target.outlineSubMeshDataBuf != null
+                && target.lodIndexBuffers != null
+                && outlineLod < target.lodIndexBuffers.length;
+
         long timer = RenderPerformanceProfiler.get().startTimer();
+        int prevEbo = target.activeIndexBufferObject;
+        ByteBuffer outlineSubMeshes = target.subMeshDataBuf;
         try {
-        OutlineRenderPass.drawModel(OpenGlModelInstance.toonShaderCpu, new OutlineRenderPass.Inputs(
-                target.vertexBufferObject, target.normalBufferObject, target.texcoordBufferObject, target.subMeshDataBuf,
-                target.subMeshCount, target.indexElementSize, target.indexType,
-                target.projMatBuff, target.modelViewMatBuff, target.modelScaleValue()),
-                (materialId, baseAlpha) -> materialId >= 0 && materialId < target.mats.length
-                        ? target.effectiveMaterialAlpha(materialId, baseAlpha) : 0.0f,
-                materialId -> materialId >= 0 && materialId < target.mats.length ? target.mats[materialId] : null);
+            if (switchLod) {
+                target.outlineSubMeshDataBuf.clear();
+                target.nativeBackendPort().batchGetSubMeshDataForLod(
+                        target.nativeModelHandle(), target.outlineSubMeshDataBuf, outlineLod, false);
+                GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.lodIndexBuffers[outlineLod]);
+                outlineSubMeshes = target.outlineSubMeshDataBuf;
+            }
+            OutlineRenderPass.drawModel(OpenGlModelInstance.toonShaderCpu, new OutlineRenderPass.Inputs(
+                    target.vertexBufferObject, target.normalBufferObject, target.texcoordBufferObject, outlineSubMeshes,
+                    target.subMeshCount, target.indexElementSize, target.indexType,
+                    target.projMatBuff, target.modelViewMatBuff, target.modelScaleValue(), target.edgeScaleBufferObject),
+                    (materialId, baseAlpha) -> materialId >= 0 && materialId < target.mats.length
+                            ? target.effectiveMaterialAlpha(materialId, baseAlpha) : 0.0f,
+                    materialId -> materialId >= 0 && materialId < target.mats.length ? target.mats[materialId] : null,
+                    splitOutline, allowSupersampling);
         } finally {
+            if (switchLod) {
+                GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, prevEbo);
+            }
             RenderPerformanceProfiler.get().endTimer(target.currentProfileScene.outlineSection, timer);
         }
     }
@@ -780,9 +847,15 @@ final class OpenGlModelRenderer {
                 irisShader, light.blockLight(), light.skyLight());
 
         try {
+            var fxRuntime = com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.active();
+            boolean styleActive = fxRuntime != null && fxRuntime.enabled() && fxRuntime.program().hasStylePack();
             target.bindEyeEmission(OpenGlModelInstance.toonShaderCpu, target.vertexCount,
-                    OpenGlModelInstance.toonConfig.getEyeEmission());
-            drawSubMeshes(target, minecraft, OpenGlModelInstance.toonShaderCpu);
+                    OpenGlModelInstance.toonConfig.getEyeEmission(),
+                    OpenGlModelInstance.toonConfig.getEyeEmission() > 0.0f || styleActive);
+            try (var styleDepth = com.shiroha.mmdskin.render.outline.StyleDepthPass.open(
+                    OpenGlModelInstance.toonShaderCpu, () -> drawSkinGlow(target, minecraft, true))) {
+                drawSubMeshes(target, minecraft, OpenGlModelInstance.toonShaderCpu);
+            }
             if (OpenGlModelInstance.toonConfig.getSkinEmission() > 0.0f) {
                 com.shiroha.mmdskin.render.outline.SkinGlowPass.draw(OpenGlModelInstance.toonShaderCpu,
                         () -> drawSkinGlow(target, minecraft, true),
@@ -801,9 +874,33 @@ final class OpenGlModelRenderer {
 
     private static void drawSkinGlow(OpenGlModelInstance target, Minecraft minecraft, boolean depthOnly) {
         int missing = minecraft.getTextureManager().getTexture(TextureManager.INTENTIONAL_MISSING_TEXTURE).getId();
-        SubMeshDrawHelper.drawSkinGlow(target.subMeshDataBuf, target.subMeshCount, target.indexElementSize,
-                target.indexType, id -> target.mats[id].tex == 0 ? missing : target.mats[id].tex,
-                target::effectiveMaterialAlpha, target.mats, target.materialMorphData(), depthOnly);
+        boolean firstPerson = target.activeIndexBufferObject == target.firstPersonIndexBufferObject;
+        MeshLodPolicy.Decision decision = target.currentLodDecision;
+        int depthLod = !firstPerson && depthOnly && decision != null
+                ? Math.min(decision.outlineLod(), Math.max(0, target.lodLevelCount - 1))
+                : target.currentMainLod;
+        boolean switchLod = depthOnly && !firstPerson
+                && depthLod != target.currentMainLod
+                && target.outlineSubMeshDataBuf != null
+                && target.lodIndexBuffers != null
+                && depthLod < target.lodIndexBuffers.length;
+        ByteBuffer subMeshes = target.subMeshDataBuf;
+        try {
+            if (switchLod) {
+                target.outlineSubMeshDataBuf.clear();
+                target.nativeBackendPort().batchGetSubMeshDataForLod(
+                        target.nativeModelHandle(), target.outlineSubMeshDataBuf, depthLod, false);
+                GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.lodIndexBuffers[depthLod]);
+                subMeshes = target.outlineSubMeshDataBuf;
+            }
+            SubMeshDrawHelper.drawSkinGlow(subMeshes, target.subMeshCount, target.indexElementSize,
+                    target.indexType, id -> target.mats[id].tex == 0 ? missing : target.mats[id].tex,
+                    target::effectiveMaterialAlpha, target.mats, target.materialMorphData(), depthOnly);
+        } finally {
+            if (switchLod) {
+                GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.activeIndexBufferObject);
+            }
+        }
     }
 
     private static float diagnosticOutlineAlpha(OpenGlModelInstance target, int id, float baseAlpha) {

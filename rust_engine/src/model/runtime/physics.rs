@@ -30,12 +30,13 @@ impl MmdModel {
             self.physics_bone_transforms_buf[i] = self.bone_manager.get_global_transform(i);
         }
 
-        physics.build_physics(
+        let bone_names: Vec<String> = self.bone_manager.links().map(|b| b.name.clone()).collect();
+        physics.build_physics_with_names(
             &self.rigid_bodies,
             &self.joints,
             &self.physics_bone_transforms_buf,
+            &bone_names,
         );
-        let bone_names: Vec<String> = self.bone_manager.links().map(|b| b.name.clone()).collect();
         let bone_parents: Vec<i32> = self.bone_manager.links().map(|b| b.parent_index).collect();
         physics.set_tail_physics_scale(self.tail_blocks_per_model_unit);
         physics.set_tail_bone_names(&bone_names, &bone_parents);

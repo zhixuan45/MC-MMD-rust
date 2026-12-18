@@ -12,8 +12,6 @@ pub struct PhysicsConfig {
     pub physics_fps: f32,
     /// 每帧最大子步数，默认 5
     pub max_substep_count: i32,
-    /// 惯性效果强度（0.0=无惯性, 1.0=正常）
-    pub inertia_strength: f32,
     /// 最大线速度（防止物理爆炸），默认 20.0
     pub max_linear_velocity: f32,
     /// 最大角速度（防止物理爆炸），默认 20.0
@@ -32,7 +30,6 @@ impl Default for PhysicsConfig {
             gravity_y: -98.0,
             physics_fps: 60.0,
             max_substep_count: 5,
-            inertia_strength: 0.5,
             max_linear_velocity: 20.0,
             max_angular_velocity: 20.0,
             joints_enabled: true,

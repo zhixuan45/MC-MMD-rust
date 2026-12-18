@@ -198,6 +198,11 @@ public final class NativeRuntimeBridge implements
     }
 
     @Override
+    public long loadGltfModel(String modelFilePath, String modelDir, long layerCount) {
+        return nativeFunc().LoadModelGLTF(modelFilePath, modelDir, layerCount);
+    }
+
+    @Override
     public void populateHandMatrix(long modelHandle, long handMatrixHandle, boolean mainHand) {
         if (mainHand) {
             nativeFunc().GetRightHandMat(modelHandle, handMatrixHandle);
@@ -428,6 +433,20 @@ public final class NativeRuntimeBridge implements
         return nativeFunc().CopyOriginalNormalsToBuffer(modelHandle, targetBuffer, vertexCount);
     }
 
+    private static volatile boolean edgeScalesAvailable = true;
+
+    @Override
+    public int copyVertexEdgeScalesToBuffer(long modelHandle, ByteBuffer targetBuffer, int vertexCount) {
+        if (!edgeScalesAvailable) return 0;
+        try {
+            return nativeFunc().CopyEdgeScalesToBuffer(modelHandle, targetBuffer, vertexCount);
+        } catch (UnsatisfiedLinkError missing) {
+            edgeScalesAvailable = false;
+            logger.info("当前原生库未提供 CopyEdgeScalesToBuffer，描边宽度回退至均匀 1.0x");
+            return 0;
+        }
+    }
+
     @Override
     public int copyBoneIndicesToBuffer(long modelHandle, ByteBuffer targetBuffer, int vertexCount) {
         return nativeFunc().CopyBoneIndicesToBuffer(modelHandle, targetBuffer, vertexCount);
@@ -595,6 +614,41 @@ public final class NativeRuntimeBridge implements
     @Override
     public int batchGetSubMeshData(long modelHandle, ByteBuffer targetBuffer, boolean firstPersonView) {
         return nativeFunc().BatchGetSubMeshData(modelHandle, targetBuffer, firstPersonView);
+    }
+
+    @Override
+    public int getLodLevelCount(long modelHandle) {
+        return nativeFunc().GetLodLevelCount(modelHandle);
+    }
+
+    @Override
+    public int getLodIndexCount(long modelHandle, int lodLevel) {
+        return nativeFunc().GetLodIndexCount(modelHandle, lodLevel);
+    }
+
+    @Override
+    public int copyLodIndicesToBuffer(long modelHandle, int lodLevel, ByteBuffer targetBuffer) {
+        return nativeFunc().CopyLodIndicesToBuffer(modelHandle, lodLevel, targetBuffer);
+    }
+
+    @Override
+    public int getLodActiveVertexCount(long modelHandle, int lodLevel) {
+        return nativeFunc().GetLodActiveVertexCount(modelHandle, lodLevel);
+    }
+
+    @Override
+    public int copyLodActiveVerticesToBuffer(long modelHandle, int lodLevel, ByteBuffer targetBuffer) {
+        return nativeFunc().CopyLodActiveVerticesToBuffer(modelHandle, lodLevel, targetBuffer);
+    }
+
+    @Override
+    public int batchGetSubMeshDataForLod(long modelHandle, ByteBuffer targetBuffer, int lodLevel, boolean firstPersonView) {
+        return nativeFunc().BatchGetSubMeshDataForLod(modelHandle, targetBuffer, lodLevel, firstPersonView);
+    }
+
+    @Override
+    public void setLodCacheDir(String dir) {
+        nativeFunc().SetLodCacheDir(dir);
     }
 
     @Override

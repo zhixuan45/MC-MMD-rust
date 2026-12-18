@@ -68,6 +68,11 @@ public interface NativeRenderBackendPort extends NativeModelPort, NativeModelLoa
 
     int copyOriginalNormalsToBuffer(long modelHandle, ByteBuffer targetBuffer, int vertexCount);
 
+    /** 复制 PMX 每顶点原生描边倍率（edge_scale）以驱动变宽描边；不支持时返回 0。 */
+    default int copyVertexEdgeScalesToBuffer(long modelHandle, ByteBuffer targetBuffer, int vertexCount) {
+        return 0;
+    }
+
     int copyBoneIndicesToBuffer(long modelHandle, ByteBuffer targetBuffer, int vertexCount);
 
     int copyBoneWeightsToBuffer(long modelHandle, ByteBuffer targetBuffer, int vertexCount);
@@ -95,4 +100,19 @@ public interface NativeRenderBackendPort extends NativeModelPort, NativeModelLoa
     int getSubMeshCount(long modelHandle);
 
     int batchGetSubMeshData(long modelHandle, ByteBuffer targetBuffer, boolean firstPersonView);
+
+    default int copyLodIndicesToBuffer(long modelHandle, int lodLevel, ByteBuffer targetBuffer) {
+        return 0;
+    }
+
+    default int copyLodActiveVerticesToBuffer(long modelHandle, int lodLevel, ByteBuffer targetBuffer) {
+        return 0;
+    }
+
+    default int batchGetSubMeshDataForLod(long modelHandle, ByteBuffer targetBuffer, int lodLevel, boolean firstPersonView) {
+        return batchGetSubMeshData(modelHandle, targetBuffer, firstPersonView);
+    }
+
+    default void setLodCacheDir(String dir) {
+    }
 }

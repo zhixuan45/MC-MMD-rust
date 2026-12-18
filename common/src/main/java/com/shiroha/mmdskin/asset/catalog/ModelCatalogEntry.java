@@ -31,15 +31,21 @@ public class ModelCatalogEntry {
     private final String modelFileName;
     private final boolean isPMD;
     private final boolean isVRM;
+    private final boolean isGLTF;
     private final long fileSize;
 
     public ModelCatalogEntry(String folderName, String folderPath, String modelFilePath, String modelFileName, boolean isPMD, boolean isVRM, long fileSize) {
+        this(folderName, folderPath, modelFilePath, modelFileName, isPMD, isVRM, false, fileSize);
+    }
+
+    public ModelCatalogEntry(String folderName, String folderPath, String modelFilePath, String modelFileName, boolean isPMD, boolean isVRM, boolean isGLTF, long fileSize) {
         this.folderName = folderName;
         this.folderPath = folderPath;
         this.modelFilePath = modelFilePath;
         this.modelFileName = modelFileName;
         this.isPMD = isPMD;
         this.isVRM = isVRM;
+        this.isGLTF = isGLTF;
         this.fileSize = fileSize;
     }
 
@@ -50,6 +56,7 @@ public class ModelCatalogEntry {
     public String getModelFileName() { return modelFileName; }
     public boolean isPMD() { return isPMD; }
     public boolean isVRM() { return isVRM; }
+    public boolean isGLTF() { return isGLTF; }
     public long getFileSize() { return fileSize; }
     public String getCatalogKey() { return folderName; }
 
@@ -64,6 +71,9 @@ public class ModelCatalogEntry {
     }
 
     public String getFormatDescription() {
+        if (isGLTF) {
+            return modelFileName != null && modelFileName.toLowerCase().endsWith(".glb") ? "GLB" : "GLTF";
+        }
         if (isVRM) return "VRM";
         return isPMD ? "PMD" : "PMX";
     }
@@ -149,10 +159,12 @@ public class ModelCatalogEntry {
                 selected.getName(), false, false, selected.length());
     }
 
-    private static ModelCatalogEntry scanModelFolder(File modelDir) {
+    static ModelCatalogEntry scanModelFolder(File modelDir) {
         FileFilter pmxFilter = file -> file.isFile() && file.getName().toLowerCase().endsWith(".pmx");
         FileFilter pmdFilter = file -> file.isFile() && file.getName().toLowerCase().endsWith(".pmd");
         FileFilter vrmFilter = file -> file.isFile() && file.getName().toLowerCase().endsWith(".vrm");
+        FileFilter glbFilter = file -> file.isFile() && file.getName().toLowerCase().endsWith(".glb");
+        FileFilter gltfFilter = file -> file.isFile() && file.getName().toLowerCase().endsWith(".gltf");
 
         File[] pmxFiles = modelDir.listFiles(pmxFilter);
         if (pmxFiles != null && pmxFiles.length > 0) {
@@ -172,7 +184,21 @@ public class ModelCatalogEntry {
         if (vrmFiles != null && vrmFiles.length > 0) {
             File selected = findPreferredModel(vrmFiles);
             return new ModelCatalogEntry(modelDir.getName(), modelDir.getAbsolutePath(),
-                    selected.getAbsolutePath(), selected.getName(), false, true, selected.length());
+                    selected.getAbsolutePath(), selected.getName(), false, true, false, selected.length());
+        }
+
+        File[] glbFiles = modelDir.listFiles(glbFilter);
+        if (glbFiles != null && glbFiles.length > 0) {
+            File selected = findPreferredModel(glbFiles);
+            return new ModelCatalogEntry(modelDir.getName(), modelDir.getAbsolutePath(),
+                    selected.getAbsolutePath(), selected.getName(), false, false, true, selected.length());
+        }
+
+        File[] gltfFiles = modelDir.listFiles(gltfFilter);
+        if (gltfFiles != null && gltfFiles.length > 0) {
+            File selected = findPreferredModel(gltfFiles);
+            return new ModelCatalogEntry(modelDir.getName(), modelDir.getAbsolutePath(),
+                    selected.getAbsolutePath(), selected.getName(), false, false, true, selected.length());
         }
 
         return null;
@@ -184,7 +210,9 @@ public class ModelCatalogEntry {
         }
         for (File file : files) {
             String name = file.getName().toLowerCase();
-            if (name.equals("model.pmx") || name.equals("model.pmd")) {
+            if (name.equals("model.pmx") || name.equals("model.pmd")
+                    || name.equals("model.vrm") || name.equals("model.glb")
+                    || name.equals("model.gltf")) {
                 return file;
             }
         }

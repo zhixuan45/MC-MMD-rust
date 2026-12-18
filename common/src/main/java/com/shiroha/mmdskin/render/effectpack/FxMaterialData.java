@@ -4,10 +4,22 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 /** 一行批量材质的效果快照；每个通道占三个 vec4。 */
-public record FxMaterialData(FxEffect effect, int selection, int[] textures) {
+public record FxMaterialData(FxEffect effect, int selection, int[] textures,
+                             FxEffect.StylePackData.ResolvedMaterial resolvedStyle,
+                             int styleRampTexture, int styleSdfTexture, boolean leatherHint) {
     public static final String[] CHANNELS = {"ALBEDO", "NORMAL", "SMOOTHNESS", "METALNESS", "SPECULAR", "OCCLUSION", "EMISSIVE", "ALBEDO_SUB", "NORMAL_SUB", "ALPHA", "CUSTOM_A", "CUSTOM_B"};
     public static final int CHANNEL_BYTES = CHANNELS.length * 48;
     public static final FxMaterialData NONE = new FxMaterialData(null, 0, new int[CHANNELS.length]);
+
+    public FxMaterialData(FxEffect effect, int selection, int[] textures) {
+        this(effect, selection, textures, null, 0, 0, false);
+    }
+
+    public FxMaterialData(FxEffect effect, int selection, int[] textures,
+                          FxEffect.StylePackData.ResolvedMaterial resolvedStyle,
+                          int styleRampTexture, int styleSdfTexture) {
+        this(effect, selection, textures, resolvedStyle, styleRampTexture, styleSdfTexture, false);
+    }
 
     public static FxMaterialData capture(int index, String name) {
         EffectPackRuntime runtime = EffectPackRuntime.active();
@@ -24,12 +36,31 @@ public record FxMaterialData(FxEffect effect, int selection, int[] textures) {
                 }
             }
         }
-        return new FxMaterialData(effect, runtime.program().selection(effect), textures);
+        FxEffect.StylePackData.ResolvedMaterial resolved = null;
+        int rampTex = 0;
+        int sdfTex = 0;
+        boolean leather = false;
+        if (effect.kind() == FxEffect.Kind.STYLE_PACK && effect.stylePack() != null) {
+            resolved = effect.stylePack().resolveMaterial(index, name);
+            leather = FxEffect.StylePackData.hasLeatherHint(name);
+            if (resolved.rampTexture() != null) rampTex = runtime.texture(effect, resolved.rampTexture());
+            if (resolved.useSdf() && resolved.sdfTexture() != null) sdfTex = runtime.texture(effect, resolved.sdfTexture());
+        }
+        return new FxMaterialData(effect, runtime.program().selection(effect), textures, resolved, rampTex, sdfTex, leather);
     }
 
-    public int kind() { return effect == null ? 0 : effect.kind() == FxEffect.Kind.RAY_MATERIAL ? 1 : 2; }
+    public int kind() {
+        return effect == null ? 0 : effect.kind() == FxEffect.Kind.RAY_MATERIAL ? 1
+                : effect.kind() == FxEffect.Kind.STYLE_PACK ? 3 : 2;
+    }
     public boolean externalAlpha() { return effect != null && effect.channels().containsKey("ALPHA"); }
-    public int[] requiredTextures() { return Arrays.stream(textures).filter(id -> id > 0).distinct().toArray(); }
+    public int[] requiredTextures() {
+        var stream = Arrays.stream(textures);
+        if (styleRampTexture > 0 || styleSdfTexture > 0) {
+            stream = java.util.stream.IntStream.concat(stream, java.util.stream.IntStream.of(styleRampTexture, styleSdfTexture));
+        }
+        return stream.filter(id -> id > 0).distinct().toArray();
+    }
 
     public void writeChannels(ByteBuffer target, int[] textureSlots) {
         writeChannels(target, textureSlots, 1.0f);

@@ -285,6 +285,7 @@ impl MmdModel {
     ) {
         if transition_time.is_finite() && transition_time > 0.0 {
             self.transition_pose.clone_from(&self.animation_input_pose);
+            self.locomotion.capture_transition_lean();
             self.transition_duration = transition_time;
             self.transition_progress = 0.0;
             self.is_transitioning = !self.transition_pose.is_empty();
@@ -379,6 +380,7 @@ impl MmdModel {
                 (self.transition_progress + elapsed.max(0.0) / self.transition_duration).min(1.0);
             let t = self.transition_progress;
             let smooth_t = t * t * (3.0 - 2.0 * t);
+            self.locomotion.blend_transition_lean(smooth_t);
             for (i, start) in self.transition_pose.iter().enumerate() {
                 if let Some(bone) = self.bone_manager.get_bone_mut(i) {
                     bone.animation_translate = start.translation.lerp(bone.animation_translate, smooth_t);
@@ -539,9 +541,11 @@ impl MmdModel {
         });
 
         self.apply_vpd_morph_overrides();
-        self.update_morph_animation();
-
-        if !cpu_skinning {
+        if cpu_skinning {
+            self.update_morph_animation();
+        } else {
+            self.morph_manager
+                .apply_non_vertex_morphs(&mut self.bone_manager);
             self.compute_and_cache_effective_weights();
             self.sync_gpu_morph_weights_from_cache();
             self.sync_gpu_uv_morph_weights_from_cache();
@@ -550,8 +554,9 @@ impl MmdModel {
         crate::evaluation_profile::stage(animation_timer, 0);
         let ik_timer = crate::evaluation_profile::timer();
         if terrain_enabled && self.locomotion_input.has_terrain() {
+            let blending = self.is_transitioning;
             self.bone_manager.update_transforms_with_pose(false, |bones| {
-                self.locomotion.apply(&self.locomotion_input, bones, locomotion_dt)
+                self.locomotion.apply(&self.locomotion_input, bones, locomotion_dt, blending)
             });
         } else {
             self.locomotion.clear_terrain();

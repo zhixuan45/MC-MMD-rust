@@ -26,7 +26,7 @@ use crate::model::first_person_mesh::{
     build_first_person_mesh, refresh_first_person_mesh, FirstPersonMesh,
 };
 use crate::model::VrmExtensions;
-use crate::model::{MmdMaterial, RuntimeVertex, SubMesh, VertexWeight};
+use crate::model::{LodMesh, MmdMaterial, RuntimeVertex, SubMesh, VertexWeight};
 pub(crate) use locomotion::{LocomotionInput, MAX_SURFACES as MAX_LOCOMOTION_SURFACES};
 use locomotion::LocomotionState;
 
@@ -98,6 +98,7 @@ pub struct MmdModel {
     pub weights: Vec<VertexWeight>,
     pub materials: Vec<MmdMaterial>,
     pub submeshes: Vec<SubMesh>,
+    pub(crate) lod_meshes: Vec<LodMesh>,
     pub texture_paths: Vec<String>,
     pub rigid_bodies: Vec<mmd::pmx::rigid_body::RigidBody>,
     pub joints: Vec<mmd::pmx::joint::Joint>,
@@ -110,6 +111,8 @@ pub struct MmdModel {
     pub update_positions_raw: Vec<f32>,
     pub update_normals_raw: Vec<f32>,
     pub update_uvs_raw: Vec<f32>,
+    /// 每顶点 PMX 描边倍率（变宽描边权重）
+    pub edge_scales: Vec<f32>,
 
     // 子系统
     pub bone_manager: BoneManager,
@@ -189,9 +192,9 @@ pub struct MmdModel {
     /// 原始法线（未蒙皮，用于 GPU 蒙皮）
     original_normals: Vec<f32>,
 
-    // GPU Morph 数据缓冲区
-    /// 顶点 Morph 偏移数据（密集格式：morph_count * vertex_count * 3）
-    gpu_morph_offsets: Vec<f32>,
+    // GPU Morph 数据缓冲区（CSR 稀疏格式）
+    /// 顶点 Morph CSR 缓冲：[ranges(vertex_count + 1), entries(E * 4: morph_idx, dx_bits, dy_bits, dz_bits)]
+    gpu_morph_offsets: Vec<u32>,
     /// Morph 权重数组（用于 GPU）
     gpu_morph_weights: Vec<f32>,
     /// 顶点 Morph 索引映射（GPU Morph 索引 -> MorphManager 索引）
@@ -201,9 +204,9 @@ pub struct MmdModel {
     /// GPU Morph 数据是否已初始化
     gpu_morph_initialized: bool,
 
-    // GPU UV Morph 数据缓冲区
-    /// UV Morph 偏移数据（密集格式：uv_morph_count * vertex_count * 2）
-    gpu_uv_morph_offsets: Vec<f32>,
+    // GPU UV Morph 数据缓冲区（CSR 稀疏格式）
+    /// UV Morph CSR 缓冲：[ranges(vertex_count + 1), entries(E * 3: uv_morph_idx, du_bits, dv_bits)]
+    gpu_uv_morph_offsets: Vec<u32>,
     /// UV Morph 权重数组（用于 GPU）
     gpu_uv_morph_weights: Vec<f32>,
     /// UV Morph 索引映射（GPU UV Morph 索引 -> MorphManager 索引）
@@ -292,6 +295,7 @@ impl MmdModel {
             weights: Vec::new(),
             materials: Vec::new(),
             submeshes: Vec::new(),
+            lod_meshes: Vec::new(),
             texture_paths: Vec::new(),
             rigid_bodies: Vec::new(),
             joints: Vec::new(),
@@ -301,6 +305,7 @@ impl MmdModel {
             update_positions_raw: Vec::new(),
             update_normals_raw: Vec::new(),
             update_uvs_raw: Vec::new(),
+            edge_scales: Vec::new(),
             bone_manager: BoneManager::new(),
             morph_manager: MorphManager::new(),
             animation_layer_manager: AnimationLayerManager::new(4), // 默认4层

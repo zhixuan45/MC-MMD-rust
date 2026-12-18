@@ -101,7 +101,7 @@
   "gui.mmdskin.mod_settings.toon_eye_emission": "眼睛发光强度",
   "gui.mmdskin.mod_settings.toon_eye_emission.tooltip": "0 关闭，100 为标准强度。识别瞳孔／虹膜材质，保留瞳孔与眼白；外围辉光取决于光影包的泛光设置。未命名或与脸共用贴图的眼睛不会自动发光。",
   "gui.mmdskin.mod_settings.toon_skin_emission": "皮肤自发光柔和光",
-  "gui.mmdskin.mod_settings.toon_skin_emission.tooltip": "为识别到的皮肤材质（脸、皮肤、身体等，自动排除眼睛、毛发、服饰与腮红阴影层）添加柔和的自发光补光。在线性空间内叠加并做高光柔化压缩，避免亮处过曝发白。0% 关闭（默认）。",
+  "gui.mmdskin.mod_settings.toon_skin_emission.tooltip": "为识别到的皮肤材质（脸、皮肤、身体等，自动排除眼睛、毛发、服饰与腮红阴影层）提供整体柔光发光体效果，正对镜头时产生轻微多尺度柔光发散，并在线性空间做高光余量压缩以防亮部泛白。0% 关闭（默认）。",
   "gui.mmdskin.mod_settings.toon_rim_power": "边缘光锐度",
   "gui.mmdskin.mod_settings.toon_rim_power.tooltip": "边缘光锐度（1-10），数值越大边缘越锐利",
   "gui.mmdskin.mod_settings.toon_rim_intensity": "边缘光强度",

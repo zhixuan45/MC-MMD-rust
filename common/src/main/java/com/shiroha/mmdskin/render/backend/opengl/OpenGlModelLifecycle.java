@@ -59,6 +59,26 @@ final class OpenGlModelLifecycle {
             MemoryUtil.memFree(target.subMeshDataBuf);
             target.subMeshDataBuf = null;
         }
+        if (target.outlineSubMeshDataBuf != null) {
+            MemoryUtil.memFree(target.outlineSubMeshDataBuf);
+            target.outlineSubMeshDataBuf = null;
+        }
+        if (target.lodIndexBuffers != null) {
+            for (int i = 1; i < target.lodIndexBuffers.length; i++) {
+                if (target.lodIndexBuffers[i] > 0) {
+                    GL46C.glDeleteBuffers(target.lodIndexBuffers[i]);
+                }
+            }
+            target.lodIndexBuffers = null;
+        }
+        if (target.lodIndexCpuBuffers != null) {
+            for (var buf : target.lodIndexCpuBuffers) {
+                if (buf != null) {
+                    MemoryUtil.memFree(buf);
+                }
+            }
+            target.lodIndexCpuBuffers = null;
+        }
 
         if (target.lightMapMaterial != null && target.lightMapMaterial.ownsTexture && target.lightMapMaterial.tex > 0) {
             GL46C.glDeleteTextures(target.lightMapMaterial.tex);
@@ -83,6 +103,7 @@ final class OpenGlModelLifecycle {
         GL46C.glDeleteBuffers(target.colorBufferObject);
         GL46C.glDeleteBuffers(target.normalBufferObject);
         GL46C.glDeleteBuffers(target.texcoordBufferObject);
+        if (target.edgeScaleBufferObject > 0) GL46C.glDeleteBuffers(target.edgeScaleBufferObject);
         GL46C.glDeleteBuffers(target.uv1BufferObject);
         GL46C.glDeleteBuffers(target.uv2BufferObject);
     }
@@ -94,8 +115,8 @@ final class OpenGlModelLifecycle {
         total += target.nativeBackendPort().getFirstPersonIndexCount(target.nativeModelHandle())
                 * target.indexElementSize;
         total += (long) target.vertexCount * 12 * 2;
-        total += (long) target.vertexCount * 16;
-        total += (long) target.vertexCount * 8 * 3;
+        total += 40L; // divisor=1 color (16B) + uv1 (16B) + uv2 (8B)
+        if (target.edgeScaleBufferObject > 0) total += (long) target.vertexCount * Float.BYTES;
         total += target.getEyeEmissionVramUsage();
         total += target.translucentOrders.vramBytes();
         // 每个无主贴图材质持有一个 1×1 RGBA 默认纹理。
@@ -111,8 +132,8 @@ final class OpenGlModelLifecycle {
         }
 
         long rustRam = target.nativeBackendPort().getModelMemoryUsage(target.nativeModelHandle());
-        long javaRam = (long) target.vertexCount * 64;
-        javaRam += 152;
+        long javaRam = (long) target.vertexCount * 32;
+        javaRam += 192;
         if (target.materialMorphResultCountValue() > 0) {
             javaRam += (long) target.materialMorphResultCountValue() * 56 * 4 * 2;
         }

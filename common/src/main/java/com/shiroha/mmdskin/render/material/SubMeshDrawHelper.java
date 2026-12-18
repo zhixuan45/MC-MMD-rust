@@ -86,14 +86,15 @@ public final class SubMeshDrawHelper {
         int originalIndices=GL46C.glGetInteger(GL46C.GL_ELEMENT_ARRAY_BUFFER_BINDING);
         DrawMaterialCache materialCache = new DrawMaterialCache(materials, materialMorphs, alphaResolver, textureResolver);
         boolean opaqueShadow = shadowPass && ConfigManager.isShadowOpaque();
+        boolean anyAlphaSource = !shadowPass && hasAnyAlphaSource(subMeshDataBuf, subMeshCount, materials, materialCache);
         try (ShadowTextureAlpha shadowAlpha = opaqueShadow ? new ShadowTextureAlpha() : null;
-             EntityPixelAlphaPass pixels = EntityPixelAlphaPass.begin(shadowPass);
+             EntityPixelAlphaPass pixels = (shadowPass || anyAlphaSource) ? EntityPixelAlphaPass.begin(shadowPass) : null;
              ShadowFxAlphaBinding shadowEffects = new ShadowFxAlphaBinding(shadowPass && !opaqueShadow);
              MaterialShaderBinding binding = new MaterialShaderBinding();
              SphereTextureBinding sphere = new SphereTextureBinding(shadowPass || !hasSphere(materials));
              var effects = new com.shiroha.mmdskin.render.effectpack.FxMaterialBinding(shadowPass)) {
             // Compute this once instead of scanning every submesh for each render-policy branch.
-            boolean translucent = !shadowPass && !binding.disablesTransparency()
+            boolean translucent = anyAlphaSource && !binding.disablesTransparency()
                     && hasTranslucency(subMeshDataBuf, subMeshCount, materials, materialCache);
             boolean toon = binding.isToon();
             // The program-cloning OIT queue and its per-draw uniform/readback barriers
@@ -105,7 +106,7 @@ public final class SubMeshDrawHelper {
                     && WorldTransparencyPipeline.worldFallback(sharedWorld);
             try (ToonTransparencyLayers layers = translucent && toon && !sharedWorld
                      ? ToonTransparencyLayers.begin() : null) {
-            boolean forceOpaque = !shadowPass && binding.disablesTransparency();
+            boolean forceOpaque = !shadowPass && (binding.disablesTransparency() || !anyAlphaSource);
             // The compute renderer has no CPU positions. Without a Toon batch shader,
             // triangle sorting downloads animated vertices every frame and stalls the GPU.
             // Keep the old sorting path available when exact per-triangle ordering matters.
@@ -253,6 +254,24 @@ public final class SubMeshDrawHelper {
             // 恢复默认的面剔除状态，防止污染后续实体渲染。
             RenderSystem.enableCull();
         }
+    }
+
+    static boolean hasAnyAlphaSource(ByteBuffer source, int count, ModelMaterial[] materials,
+                                     DrawMaterialCache cache) {
+        for (int i = 0; i < count; i++) {
+            int base = i * SUB_MESH_STRIDE, id = source.getInt(base);
+            if (source.get(base + 16) == 0 || source.getInt(base + 8) <= 0
+                    || id < 0 || id >= materials.length) continue;
+            ModelMaterial material = materials[id];
+            if (material == null) continue;
+            float alpha = cache.resolve(id, source.getFloat(base + 12)).alpha;
+            if (alpha < 0.001f) continue;
+            if (alpha < MaterialRenderState.OPAQUE_ALPHA || material.hasAlpha
+                    || material.hasTranslucentPixels || cache.effect(id).externalAlpha()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean hasTranslucency(ByteBuffer source, int count, ModelMaterial[] materials,

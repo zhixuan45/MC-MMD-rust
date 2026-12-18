@@ -15,6 +15,20 @@ public record FxProgram(List<FxEffect> effects) {
     public boolean enabled() { return !effects.isEmpty(); }
     public boolean hasRay() { return effects.stream().anyMatch(e -> e.kind() == FxEffect.Kind.RAY_MATERIAL); }
     public boolean hasGlass() { return effects.stream().anyMatch(FxProgram::isGlass); }
+    public boolean hasStylePack() { return effects.stream().anyMatch(e -> e.kind() == FxEffect.Kind.STYLE_PACK); }
+    public boolean hasStyleRamp() {
+        return effects.stream().anyMatch(e -> e.kind() == FxEffect.Kind.STYLE_PACK
+                && e.stylePack() != null && e.stylePack().rampTexture() != null);
+    }
+    public boolean hasStyleSdf() {
+        return effects.stream().anyMatch(e -> e.kind() == FxEffect.Kind.STYLE_PACK
+                && e.stylePack() != null && e.stylePack().profiles().values().stream()
+                .anyMatch(p -> p.useSdf() && p.sdfTexture() != null));
+    }
+    public boolean hasStyleDepthRim() {
+        return effects.stream().anyMatch(e -> e.kind() == FxEffect.Kind.STYLE_PACK
+                && e.stylePack() != null && "depth_offset".equals(e.stylePack().rimMode()));
+    }
     static boolean isGlass(FxEffect effect) {
         var model = effect == null ? null : effect.channels().get("CUSTOM_A");
         return effect != null && effect.kind() == FxEffect.Kind.RAY_MATERIAL && model != null && model.type() == 4;
@@ -38,6 +52,10 @@ public record FxProgram(List<FxEffect> effects) {
     }
 
     public String key() {
-        return !enabled() ? "" : ":fx2:" + FxSource.sha256((hasRay() ? "ray\n" : "") + (hasGlass() ? "glass\n" : "") + colorFunction()).substring(0, 16);
+        return !enabled() ? "" : ":fx2:" + FxSource.sha256(
+                (hasRay() ? "ray\n" : "")
+                        + (hasGlass() ? "glass\n" : "")
+                        + (hasStylePack() ? "stylepack\n" : "")
+                        + colorFunction()).substring(0, 16);
     }
 }

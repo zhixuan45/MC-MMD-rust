@@ -94,6 +94,8 @@ void u120_bw_rigid_body_force_activation_state(U120_BW_RigidBody* rb, int state)
 void u120_bw_rigid_body_set_kinematic(U120_BW_RigidBody* rb, bool kinematic);
 float u120_bw_rigid_body_get_mass(U120_BW_RigidBody* rb);
 void u120_bw_rigid_body_clear_forces(U120_BW_RigidBody* rb);
+void u120_bw_rigid_body_reset_motion(U120_BW_RigidBody* rb);
+void u120_bw_rigid_body_apply_torque(U120_BW_RigidBody* rb, float x, float y, float z);
 void u120_bw_rigid_body_apply_central_force(U120_BW_RigidBody* rb, float x, float y, float z);
 
 /* ===== 6DOF 弹簧约束 ===== */

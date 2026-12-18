@@ -9,6 +9,10 @@ public interface NativeModelLoadPort {
 
     long loadVrmModel(String modelFilePath, String modelDir, long layerCount);
 
+    default long loadGltfModel(String modelFilePath, String modelDir, long layerCount) {
+        return 0L;
+    }
+
     String getMaterialTexturePath(long modelHandle, int materialIndex);
 
     default String getMaterialSphereTexturePath(long modelHandle, int materialIndex) {

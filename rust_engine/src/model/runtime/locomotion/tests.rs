@@ -250,6 +250,12 @@ fn walk_adapts_within_natural_band_and_sprint_adjusts_only_the_base_layer() {
         sprint_speed * 0.09
     );
     assert_eq!(sprint.max_frame(), 16);
+    // 支撑脚保持着地，另一脚在回收阶段屈膝抬高，半周期后左右互换。
+    for (name, plant, lift) in [("左足ＩＫ", 0, 7), ("右足ＩＫ", 8, 15)] {
+        assert!(sprint.get_bone_transform(name, plant, 0.0).translation.y.abs() < 1e-4);
+        let height = sprint.get_bone_transform(name, lift, 0.0).translation.y;
+        assert!((4.2..5.3).contains(&height), "{name}: {height}");
+    }
     for (clip_name, clip) in [("walk", &walk), ("sprint", &sprint)] {
         for name in [
             "左足ＩＫ",
@@ -471,6 +477,37 @@ fn flat_ground_walk_and_sprint_track_ground_without_early_release_or_crouch() {
             }
             let avg_lean_opt =
                 (label == "sprint").then(|| sprint_lean_sum / sprint_lean_count as f32);
+            if mode == 3 {
+                // 从直立姿态起跑，混合过程不能被当成持续的前倾不足。
+                let idle = VmdAnimation::load_from_bytes(include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../common/src/main/resources/assets/mmdskin/default_anim/idle.vmd"
+                ))).unwrap();
+                model.transition_layer_to(0, Some(Arc::new(idle)), 0.0);
+                model.locomotion_input_mut().mode = 1;
+                model.locomotion_input_mut().movement = Vec3::ZERO;
+                for _ in 0..30 {
+                    model.locomotion_input_mut().frame += 1;
+                    model.tick_animation_no_skinning(dt);
+                }
+                model.transition_layer_to(0, Some(Arc::clone(clip)), 0.25);
+                model.locomotion_input_mut().mode = mode;
+                model.locomotion_input_mut().movement = Vec3::Z * (speed_mps / 20.0);
+                for step in 0..30 {
+                    model.locomotion_input_mut().frame += 1;
+                    model.tick_animation_no_skinning(dt);
+                    if step < 13 {
+                        assert!(model.locomotion.lean_delta.abs() < 0.2, "{rel_path}: frame {step}");
+                    }
+                    let pos = |name| {
+                        let index = model.bone_manager.find_bone_by_name(name).unwrap();
+                        model.bone_manager.get_global_transform(index).w_axis.truncate()
+                    };
+                    let torso = pos("首") - (pos("左足") + pos("右足")) * 0.5;
+                    let lean = torso.z.atan2(torso.y).to_degrees();
+                    assert!(lean < 34.0, "{rel_path}: frame {step} lean={lean}");
+                }
+            }
             failures.push((
                 label,
                 rel_path,
@@ -496,8 +533,8 @@ fn flat_ground_walk_and_sprint_track_ground_without_early_release_or_crouch() {
     {
         if let Some(avg_lean) = avg_lean_opt {
             assert!(
-                (41.0..=49.0).contains(&avg_lean),
-                "{label} on {rel_path}: expected 41..49 deg whole-body hip->neck lean, got {avg_lean:.1} deg"
+                (23.0..=31.0).contains(&avg_lean),
+                "{label} on {rel_path}: expected 23..31 deg whole-body hip->neck lean, got {avg_lean:.1} deg"
             );
         }
         assert!(
@@ -521,24 +558,43 @@ fn flat_ground_walk_and_sprint_track_ground_without_early_release_or_crouch() {
 }
 
 #[test]
+fn stopping_blends_height_correction_with_pose_even_when_interrupted() {
+    let mut state = LocomotionState {
+        lean_delta: -12.0,
+        ..Default::default()
+    };
+    state.capture_transition_lean();
+    state.blend_transition_lean(0.25);
+    assert_eq!(state.lean_delta, -9.0);
+    state.blend_transition_lean(0.5);
+    assert_eq!(state.lean_delta, -6.0);
+    state.capture_transition_lean();
+    state.blend_transition_lean(0.5);
+    assert_eq!(state.lean_delta, -3.0);
+    state.clear_terrain();
+    state.blend_transition_lean(0.75);
+    assert_eq!(state.lean_delta, 0.0);
+}
+
+#[test]
 fn sprint_lean_reduces_smoothly_for_tall_and_upscaled_models() {
     let target_deg = |head_height: f32, avg_reach: f32, scale: f32| {
         let (hf, pf) = lean_factors(head_height, avg_reach, scale);
-        46.5 * (hf * pf).clamp(0.45, 1.06)
+        SPRINT_LEAN_DEG * (hf * pf).clamp(0.45, 1.06)
     };
     let std_lean = target_deg(REF_BODY_HEIGHT, REF_LEG_REACH, 0.09);
     let tall_lean = target_deg(24.0, REF_LEG_REACH * (24.0 / REF_BODY_HEIGHT), 0.09);
     let giant_lean = target_deg(32.0, REF_LEG_REACH * (32.0 / REF_BODY_HEIGHT), 0.09);
     let upscaled_lean = target_deg(REF_BODY_HEIGHT, REF_LEG_REACH, 0.18);
 
-    assert!((std_lean - 46.5).abs() < 0.2, "std_lean={std_lean}");
+    assert!((std_lean - 28.0).abs() < 0.2, "std_lean={std_lean}");
     assert!(
-        tall_lean < std_lean - 8.0 && tall_lean > 28.0,
-        "expected tall model lean in (28, 38.5), got {tall_lean}"
+        tall_lean < std_lean - 5.0 && tall_lean > 17.0,
+        "unexpected tall model lean: {tall_lean}"
     );
     assert!(
-        giant_lean < tall_lean - 4.0 && giant_lean > 20.0,
-        "expected giant model lean < tall_lean and > 20, got {giant_lean}"
+        giant_lean < tall_lean - 2.5 && giant_lean > 13.0,
+        "unexpected giant model lean: {giant_lean}"
     );
     assert!(
         (upscaled_lean - giant_lean).abs() < 0.5,
@@ -640,11 +696,11 @@ fn adapt_body_lean_applies_smaller_lean_to_tall_skeleton() {
     let std_lean = measure_lean(1.0);
     let tall_lean = measure_lean(1.8);
     assert!(
-        std_lean > 40.0 && std_lean < 49.0,
-        "expected standard rig lean ~42..48 deg, got {std_lean:.1}"
+        std_lean > 26.0 && std_lean < 30.0,
+        "expected standard rig near 28 deg, got {std_lean:.1}"
     );
     assert!(
-        tall_lean < std_lean - 10.0 && tall_lean > 22.0,
+        tall_lean < std_lean - 6.0 && tall_lean > 15.0,
         "expected tall rig (1.8x) lean noticeably smaller than standard ({std_lean:.1}), got {tall_lean:.1}"
     );
 }

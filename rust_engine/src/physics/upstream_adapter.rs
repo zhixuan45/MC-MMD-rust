@@ -16,7 +16,6 @@ pub(crate) fn sync_config() {
         gravity_y: c.gravity_y,
         physics_fps: c.physics_fps,
         max_substep_count: c.max_substep_count,
-        inertia_strength: c.inertia_strength,
         max_linear_velocity: c.max_linear_velocity,
         max_angular_velocity: c.max_angular_velocity,
         joints_enabled: c.joints_enabled,
@@ -59,15 +58,25 @@ impl MMDPhysics {
     }
 
     pub fn build_physics(&mut self, bodies: &[RigidBody], joints: &[Joint], bones: &[Mat4]) {
+        self.build_physics_with_names(bodies, joints, bones, &[]);
+    }
+
+    pub(crate) fn build_physics_with_names(
+        &mut self,
+        bodies: &[RigidBody],
+        joints: &[Joint],
+        bones: &[Mat4],
+        names: &[String],
+    ) {
         self.authored_bodies = bodies.to_vec();
         if super::config::get_config().collision_enabled {
-            self.inner.build_physics(bodies, joints, bones);
+            self.inner.build_physics(bodies, joints, bones, names);
         } else {
             let mut disabled = bodies.to_vec();
             for body in &mut disabled {
                 body.un_collision_group_flag = 0;
             }
-            self.inner.build_physics(&disabled, joints, bones);
+            self.inner.build_physics(&disabled, joints, bones, names);
         }
     }
 

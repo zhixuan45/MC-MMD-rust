@@ -68,6 +68,12 @@ public class OpenGlModelInstance extends BaseModelInstance {
     ByteBuffer uv2Buffer;
     int vertexArrayObject;
     int indexBufferObject;
+    int lodLevelCount = 1;
+    int[] lodIndexBuffers;
+    ByteBuffer[] lodIndexCpuBuffers;
+    int currentMainLod = 0;
+    com.shiroha.mmdskin.render.policy.MeshLodPolicy.Decision currentLodDecision;
+    int originalTriangleCount = 0;
     int firstPersonIndexBufferObject;
     ByteBuffer firstPersonIndexBuffer;
     ByteBuffer firstPersonMatrixBuffer;
@@ -77,6 +83,7 @@ public class OpenGlModelInstance extends BaseModelInstance {
     int colorBufferObject;
     int normalBufferObject;
     int texcoordBufferObject;
+    int edgeScaleBufferObject;
     int uv1BufferObject;
     int uv2BufferObject;
     int indexElementSize;
@@ -99,6 +106,7 @@ public class OpenGlModelInstance extends BaseModelInstance {
     TranslucentDrawOrder currentTranslucentOrder;
     com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler.Scene currentProfileScene;
     ByteBuffer subMeshDataBuf;
+    ByteBuffer outlineSubMeshDataBuf;
     int lastBlockBrightness = Integer.MIN_VALUE;
     int lastSkyBrightness = Integer.MIN_VALUE;
     long lastPositionRevision = -1L;

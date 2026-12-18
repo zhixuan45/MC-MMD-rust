@@ -1,11 +1,25 @@
 package com.shiroha.mmdskin.render.material;
 
-/** Three bounded, lazy caches: full world mesh, first-person mesh, and GUI mesh. */
+/** Bounded, lazy caches per view & LOD: world LOD0/1/2, first-person, and GUI mesh. */
 public final class ViewTranslucentOrders implements AutoCloseable {
-    private final TranslucentDrawOrder[] orders = new TranslucentDrawOrder[3];
+    private static final int WORLD_LOD_SLOTS = 3;
+    private static final int FIRST_PERSON_SLOT = 3;
+    private static final int GUI_SLOT = 4;
+    private final TranslucentDrawOrder[] orders = new TranslucentDrawOrder[5];
 
     public TranslucentDrawOrder get(boolean gui, boolean firstPerson) {
-        int slot = gui ? 2 : firstPerson ? 1 : 0;
+        return get(gui, firstPerson, 0);
+    }
+
+    public TranslucentDrawOrder get(boolean gui, boolean firstPerson, int lodLevel) {
+        int slot;
+        if (gui) {
+            slot = GUI_SLOT;
+        } else if (firstPerson) {
+            slot = FIRST_PERSON_SLOT;
+        } else {
+            slot = Math.max(0, Math.min(WORLD_LOD_SLOTS - 1, lodLevel));
+        }
         if (orders[slot] == null) orders[slot] = new TranslucentDrawOrder();
         return orders[slot];
     }

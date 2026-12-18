@@ -30,13 +30,29 @@ uniform float EyeEmission;
 uniform float EyeMaterialMask;
 uniform float SkinEmission;
 uniform int SkinGlowCapture;
+uniform mat4 ProjMat;
 
 /* TOON_BATCH_MATERIALS */
 /* MMD_FX_COLOR */
 /* MMD_FX_MATERIAL */
 /* TOON_SURFACE_LIGHTING */
+/* MMD_FX_STYLEPACK */
 /* TOON_OUTPUT_DECLARATIONS */
 /* TOON_OUTPUT_WRITER */
+
+vec3 toonSafeNormalize(vec3 v) {
+    float len = length(v);
+    return len > 0.00001 ? v / len : vec3(0.0, 0.0, 1.0);
+}
+
+vec3 toonViewDirection(vec3 pos) {
+    bool orthographic = abs(ProjMat[2][3]) < 0.000001 && abs(ProjMat[3][3] - 1.0) < 0.000001;
+    return orthographic ? vec3(0.0, 0.0, 1.0) : normalize(-pos);
+}
+
+float toonSkinFacing(vec3 n, vec3 pos) {
+    return saturate(dot(n, toonViewDirection(pos)));
+}
 
 void main() {
 #ifdef MMD_BATCH_MATERIALS
@@ -86,12 +102,20 @@ void main() {
     if (SkinGlowCapture != 0) {
         if (SkinGlowCapture == 1 && finalAlpha < 0.5) discard;
         if (SkinGlowCapture == 2 && !SkinMaterial) discard;
-        vec3 glow = pow(max(albedo, vec3(0.0)), vec3(2.2)) * clamp(SkinEmission, 0.0, 1.0) * finalAlpha;
+        if (SkinGlowCapture == 1) {
+            toonOutput0 = vec4(0.0);
+            return;
+        }
+        vec3 captureNormal = mmdFxNormal(toonSafeNormalize(viewNormal), viewPos, texCoord0);
+        float ndotv = toonSkinFacing(captureNormal, viewPos);
+        // 整发光体底光 + 正对镜头微微发散：正对相机时发散最强，掠射轮廓自然回落。
+        float facingGlow = mix(0.12, 1.0, pow(ndotv, 1.4));
+        vec3 glow = pow(max(albedo, vec3(0.0)), vec3(2.2)) * clamp(SkinEmission, 0.0, 1.0) * finalAlpha * facingGlow;
         float weight = dot(glow, vec3(0.2126, 0.7152, 0.0722));
         toonOutput0 = vec4(glow, weight * gl_FragCoord.z);
         return;
     }
-    vec3 normal = mmdFxNormal(normalize(viewNormal), viewPos, texCoord0);
+    vec3 normal = mmdFxNormal(toonSafeNormalize(viewNormal), viewPos, texCoord0);
     vec3 lightDir = normalize(viewLightDir);
     float ramp = toonDiffuseRamp(saturate(dot(normal, lightDir)));
     vec3 finalColor;
@@ -104,6 +128,11 @@ void main() {
                 vec3(max(LightIntensity, 0.0)), ramp);
     }
     finalColor = mmdFxMaterialLight(finalColor, albedo, normal, viewPos, lightDir, texCoord0, toonSurfaceIllumination);
+    if (mmdFxStyleEnabled()) {
+        float styleEyeCue = EyeMaterialMask < 0.0 ? 0.0 : max(saturate(eyeMask), saturate(EyeMaterialMask));
+        finalColor = mmdFxStyleLight(finalColor, albedo, normal, viewPos, lightDir,
+                texCoord0, toonSurfaceIllumination, toonSurfaceShadowMask, toonSafeNormalize(viewNormal), styleEyeCue);
+    }
     float sphereStrength = (UsePackLighting || ToonGenericEnvironment)
             ? 1.0 - saturate(ToonShaderSphereSuppression) : 1.0;
     // 当底色接近纯黑（如珍珠等全靠 SPA 着色的材质）时，球面贴图即为唯一表面颜色，不应随球面抑制压黑。
@@ -143,10 +172,13 @@ void main() {
     }
     if (SkinMaterial && SkinEmission > 0.0) {
         float skinGlow = clamp(SkinEmission, 0.0, 1.0);
+        float ndotv = toonSkinFacing(normal, viewPos);
+        // 整发光体本体自发光：保持通透底光，正对镜头处更柔润，强余量压缩防止亮部泛白。
+        float bodyFacing = mix(0.60, 1.0, smoothstep(0.05, 0.95, ndotv));
         vec3 linearColor = pow(max(finalColor, vec3(0.0)), vec3(2.2));
         vec3 linearAlbedo = pow(max(albedo, vec3(0.0)), vec3(2.2));
-        vec3 softHeadroom = 1.0 / (1.0 + 0.65 * linearColor);
-        linearColor += linearAlbedo * (0.65 * skinGlow) * softHeadroom;
+        vec3 softHeadroom = 1.0 / (1.0 + 1.8 * linearColor);
+        linearColor += linearAlbedo * (0.30 * skinGlow * bodyFacing) * softHeadroom;
         finalColor = pow(linearColor, vec3(1.0 / 2.2));
     }
     if (finalAlpha < 0.001) {
@@ -154,6 +186,9 @@ void main() {
     }
 
     finalColor = mmdFxGlass(finalColor, albedo, normal, viewPos, texCoord0, finalAlpha);
+    if (mmdFxStyleEnabled()) {
+        finalColor = mmdFxStyleToneMap(finalColor);
+    }
     finalColor = mmdFxColor(vec4(finalColor, finalAlpha)).rgb;
 #ifdef TOON_LIGHTING_DEBUG
     finalColor = toonLightingDebugColor(finalColor, normal);

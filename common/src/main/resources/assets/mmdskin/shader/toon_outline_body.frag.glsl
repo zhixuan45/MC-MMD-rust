@@ -26,6 +26,7 @@ uniform ivec2 OutlineMaskOrigin;
 /* TOON_OUTPUT_DECLARATIONS */
 /* TOON_OUTPUT_WRITER */
 /* TOON_SURFACE_LIGHTING */
+/* MMD_FX_STYLEPACK */
 
 vec3 calculateAutoEdgeColor(vec3 surfaceColor) {
     // 各通道同比例压暗，保留采样色相，避免浅色被全局描边色染灰。
@@ -72,7 +73,7 @@ void main() {
     float silhouette = 1.0 - clamp(facing, 0.0, 1.0);
     float edge = smoothstep(0.08, 0.45, silhouette);
 
-    if (edge < 0.01) {
+    if (edge < 0.01 || !mmdFxStyleOutlineEnabled()) {
         discard;
     }
 
@@ -83,6 +84,10 @@ void main() {
         if (OutlineSkinMaterial) {
             baseColor *= vec3(0.84, 0.60, 0.58);
         }
+    }
+    if (mmdFxStyleEnabled()) {
+        vec3 surfaceRgb = MaterialDiffuse * texSample.rgb;
+        baseColor = mmdFxStyleOutlineColor(baseColor, surfaceRgb, normal, viewPos, normalize(viewLightDir));
     }
 
     vec3 finalOutline = baseColor;
@@ -105,6 +110,10 @@ void main() {
     float finalAlpha = materialAlpha * edge * coverage;
     if (finalAlpha < 0.001) {
         discard;
+    }
+
+    if (mmdFxStyleEnabled()) {
+        finalOutline = mmdFxStyleToneMap(finalOutline);
     }
 
     writeToonOutputs(finalOutline, finalOutline, normal, finalAlpha);

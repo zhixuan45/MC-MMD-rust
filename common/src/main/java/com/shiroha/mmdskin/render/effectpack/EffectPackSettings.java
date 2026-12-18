@@ -20,6 +20,28 @@ public final class EffectPackSettings {
     public String sceneModel = "*";
     public Map<String, List<MaterialEffectRule>> characterMaterials = new LinkedHashMap<>();
     public Map<String, List<MaterialEffectRule>> sceneMaterials = new LinkedHashMap<>();
+    public StyleOverrides styleOverrides = new StyleOverrides();
+
+    /** StylePack 全局微调覆盖参数；0 表示沿用风格包默认值。 */
+    public static final class StyleOverrides {
+        public int toonSteps = 0;
+        public float transitionSoftnessScale = 1.0f;
+        public float outlineWidthScale = 1.0f;
+        public float rimIntensityScale = 1.0f;
+        public float exposureScale = 1.0f;
+
+        public void sanitize() {
+            if (toonSteps != 0) toonSteps = Math.max(2, Math.min(5, toonSteps));
+            transitionSoftnessScale = clampFinite(transitionSoftnessScale, 0.1f, 4.0f, 1.0f);
+            outlineWidthScale = clampFinite(outlineWidthScale, 0.0f, 4.0f, 1.0f);
+            rimIntensityScale = clampFinite(rimIntensityScale, 0.0f, 4.0f, 1.0f);
+            exposureScale = clampFinite(exposureScale, 0.25f, 4.0f, 1.0f);
+        }
+
+        private static float clampFinite(float v, float min, float max, float fallback) {
+            return Float.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;
+        }
+    }
 
     public static EffectPackSettings load(Path path) throws IOException {
         if (!Files.isRegularFile(path)) return new EffectPackSettings();
@@ -32,10 +54,14 @@ public final class EffectPackSettings {
         result.sceneModel = nonNull(result.sceneModel);
         result.characterMaterials = cleanRules(result.characterMaterials);
         result.sceneMaterials = cleanRules(result.sceneMaterials);
+        if (result.styleOverrides == null) result.styleOverrides = new StyleOverrides();
+        result.styleOverrides.sanitize();
         return result;
     }
 
     public void save(Path path) throws IOException {
+        if (styleOverrides == null) styleOverrides = new StyleOverrides();
+        styleOverrides.sanitize();
         Files.createDirectories(path.toAbsolutePath().getParent());
         Path temporary = Files.createTempFile(path.toAbsolutePath().getParent(), "effects-", ".json.tmp");
         try {

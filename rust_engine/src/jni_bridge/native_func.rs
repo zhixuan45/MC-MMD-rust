@@ -14,7 +14,7 @@ use super::tacz_arm_target::{
 };
 use crate::animation::fbx_loader;
 use crate::animation::{VmdAnimation, VmdFile, VpdFile};
-use crate::model::{load_pmx, load_vrm};
+use crate::model::{load_gltf, load_pmx, load_vrm};
 use crate::texture::{load_texture, load_texture_limited};
 
 use super::{
@@ -319,6 +319,71 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetUVs(
                 }
             })
             .unwrap_or(0)
+    })
+}
+
+/// 获取每顶点描边倍率指针（PMX vertex edge_scale）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetEdgeScales(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+) -> jlong {
+    jni_guard!(_env, {
+        let models = MODELS.read().unwrap();
+        models
+            .get(&model)
+            .map(|m| {
+                let mg = m.lock().unwrap();
+                if mg.edge_scales.is_empty() {
+                    0
+                } else {
+                    mg.get_edge_scales_ptr() as jlong
+                }
+            })
+            .unwrap_or(0)
+    })
+}
+
+/// 复制每顶点描边倍率到 Direct ByteBuffer（线程安全，驱动变宽描边）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyEdgeScalesToBuffer(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    buffer: JByteBuffer,
+    vertex_count: jint,
+) -> jint {
+    jni_guard!(env, {
+        if vertex_count <= 0 {
+            return 0;
+        }
+        let models = MODELS.read().unwrap();
+        if let Some(model_arc) = models.get(&model) {
+            let model = model_arc.lock().unwrap();
+            let count = (vertex_count as usize).min(model.vertices.len());
+            if count == 0 {
+                return 0;
+            }
+            let dst = match env.get_direct_buffer_address(&buffer) {
+                Ok(p) => p,
+                Err(_) => return 0,
+            };
+            let byte_size = count * std::mem::size_of::<f32>();
+            let capacity = env.get_direct_buffer_capacity(&buffer).unwrap_or(0);
+            if byte_size > capacity {
+                log::error!(
+                    "CopyEdgeScalesToBuffer: 需要 {} 字节, 容量 {}",
+                    byte_size,
+                    capacity
+                );
+                return 0;
+            }
+            let dst_slice = unsafe { std::slice::from_raw_parts_mut(dst as *mut f32, count) };
+            let copied = model.copy_edge_scales_into(dst_slice);
+            return copied as jint;
+        }
+        0
     })
 }
 
@@ -4549,6 +4614,31 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_LoadModelVRM(
     })
 }
 
+/// 加载 glTF / GLB 模型
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_LoadModelGLTF(
+    env: JNIEnv,
+    _class: JClass,
+    filename: JString,
+    _dir: JString,
+    _layer_count: jlong,
+) -> jlong {
+    jni_guard!(env, {
+        let filename_str: String = match env.get_string(&filename) {
+            Ok(s) => s.into(),
+            Err(_) => return 0,
+        };
+
+        match load_gltf(&filename_str) {
+            Ok(model) => register_model(model),
+            Err(e) => {
+                log::error!("Failed to load glTF/GLB: {}", e);
+                0
+            }
+        }
+    })
+}
+
 /// 查询模型是否为 VRM 格式
 #[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_IsVrmModel(
@@ -4568,5 +4658,186 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_IsVrmModel(
         } else {
             0
         }
+    })
+}
+
+/// 获取模型可用 LOD 层级数量（含 LOD0）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetLodLevelCount(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+) -> jint {
+    jni_guard!(_env, {
+        let models = MODELS.read().unwrap();
+        models
+            .get(&model)
+            .map(|m| m.lock().unwrap().lod_level_count() as jint)
+            .unwrap_or(1)
+    })
+}
+
+/// 获取指定 LOD 层级的索引数量
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetLodIndexCount(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    lod_level: jint,
+) -> jint {
+    jni_guard!(_env, {
+        if lod_level < 0 {
+            return 0;
+        }
+        let models = MODELS.read().unwrap();
+        models
+            .get(&model)
+            .map(|m| m.lock().unwrap().lod_index_count(lod_level as usize) as jint)
+            .unwrap_or(0)
+    })
+}
+
+/// 复制指定 LOD 层级的 32 位索引数组到 DirectByteBuffer，返回写入的索引数量
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyLodIndicesToBuffer(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    lod_level: jint,
+    buffer: JByteBuffer,
+) -> jint {
+    jni_guard!(env, {
+        if lod_level < 0 {
+            return 0;
+        }
+        let dst = match env.get_direct_buffer_address(&buffer) {
+            Ok(p) => p,
+            Err(_) => return 0,
+        };
+        let capacity = env.get_direct_buffer_capacity(&buffer).unwrap_or(0);
+
+        let models = MODELS.read().unwrap();
+        let Some(model_arc) = models.get(&model) else {
+            return 0;
+        };
+        let model = model_arc.lock().unwrap();
+        let indices = model.lod_indices(lod_level as usize);
+        let byte_size = indices.len().saturating_mul(4);
+        if byte_size == 0 || byte_size > capacity {
+            return 0;
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(indices.as_ptr() as *const u8, dst, byte_size);
+        }
+        indices.len() as jint
+    })
+}
+
+/// 获取指定 LOD 层级的活跃顶点数量
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetLodActiveVertexCount(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    lod_level: jint,
+) -> jint {
+    jni_guard!(_env, {
+        if lod_level < 0 {
+            return 0;
+        }
+        let models = MODELS.read().unwrap();
+        models
+            .get(&model)
+            .map(|m| m.lock().unwrap().lod_active_vertex_count(lod_level as usize) as jint)
+            .unwrap_or(0)
+    })
+}
+
+/// 复制指定 LOD 层级的活跃顶点索引数组（u32）到 DirectByteBuffer，返回写入的数量
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyLodActiveVerticesToBuffer(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    lod_level: jint,
+    buffer: JByteBuffer,
+) -> jint {
+    jni_guard!(env, {
+        if lod_level < 0 {
+            return 0;
+        }
+        let dst = match env.get_direct_buffer_address(&buffer) {
+            Ok(p) => p,
+            Err(_) => return 0,
+        };
+        let capacity = env.get_direct_buffer_capacity(&buffer).unwrap_or(0);
+
+        let models = MODELS.read().unwrap();
+        let Some(model_arc) = models.get(&model) else {
+            return 0;
+        };
+        let model = model_arc.lock().unwrap();
+        let verts = model.lod_active_vertices(lod_level as usize);
+        let byte_size = verts.len().saturating_mul(4);
+        if byte_size == 0 || byte_size > capacity {
+            return 0;
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, dst, byte_size);
+        }
+        verts.len() as jint
+    })
+}
+
+/// 按 LOD 等级与第一人称视图批量获取子网格渲染元数据
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_BatchGetSubMeshDataForLod(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    buffer: JByteBuffer,
+    lod_level: jint,
+    first_person_view: jboolean,
+) -> jint {
+    jni_guard!(env, {
+        let dst = match env.get_direct_buffer_address(&buffer) {
+            Ok(p) => p,
+            Err(_) => return 0,
+        };
+        let capacity = env.get_direct_buffer_capacity(&buffer).unwrap_or(0);
+        if capacity == 0 {
+            return 0;
+        }
+        let models = MODELS.read().unwrap();
+        let Some(model_arc) = models.get(&model) else {
+            return 0;
+        };
+        let mut model = model_arc.lock().unwrap();
+        let slice = unsafe { std::slice::from_raw_parts_mut(dst, capacity) };
+        let level = if lod_level < 0 { 0 } else { lod_level as usize };
+        model.batch_get_sub_mesh_data_for_lod(slice, level, first_person_view != 0) as jint
+    })
+}
+
+/// 设置高面数模型 LOD 磁盘缓存目录（传空字符串或 null 禁用）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetLodCacheDir(
+    env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+) {
+    jni_guard!(env, {
+        if dir.is_null() {
+            crate::model::set_lod_cache_dir(None);
+            return;
+        }
+        let path_opt = env
+            .get_string(&dir)
+            .ok()
+            .map(String::from)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from);
+        crate::model::set_lod_cache_dir(path_opt);
     })
 }

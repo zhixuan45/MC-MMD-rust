@@ -17,6 +17,7 @@ fn fixture() -> MmdModel {
             position: Vec3::new(i as f32, 0.0, 2.0),
             normal: Vec3::Y,
             uv: glam::Vec2::ZERO,
+            edge_scale: 1.0,
         })
         .collect();
     model.indices = vec![0, 1, 2, 3, 4, 5];
@@ -304,6 +305,7 @@ fn skips_parent_cycles_and_unconnected_or_invalid_meshes() {
         position: Vec3::splat(100.0),
         normal: Vec3::Y,
         uv: glam::Vec2::ZERO,
+        edge_scale: 1.0,
     });
     orphan.weights.push(VertexWeight::Bdef1 { bone: 2 });
     assert!(audit_hair_geometry(&orphan)[0]

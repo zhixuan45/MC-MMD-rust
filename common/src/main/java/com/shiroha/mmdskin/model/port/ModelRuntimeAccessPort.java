@@ -15,6 +15,10 @@ public interface ModelRuntimeAccessPort {
 
     long loadVrmModel(String modelFilePath, String modelDir, long layerCount);
 
+    default long loadGltfModel(String modelFilePath, String modelDir, long layerCount) {
+        return 0L;
+    }
+
     int getMaterialCount(long modelHandle);
 
     String getMaterialTexturePath(long modelHandle, int materialIndex);

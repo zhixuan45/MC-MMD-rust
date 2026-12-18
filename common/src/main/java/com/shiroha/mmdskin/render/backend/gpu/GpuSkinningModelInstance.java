@@ -43,6 +43,14 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
     int vertexArrayObject;
     int indexBufferObject;
     ByteBuffer originalIndices;
+    int lodLevelCount = 1;
+    int[] lodIndexBuffers;
+    ByteBuffer[] lodIndexCpuBuffers;
+    int[] lodActiveVertexBuffers;
+    int[] lodActiveVertexCounts;
+    int currentMainLod = 0;
+    com.shiroha.mmdskin.render.policy.MeshLodPolicy.Decision currentLodDecision;
+    final GpuSkinningLodTracker lodTracker = new GpuSkinningLodTracker();
     long firstPersonIndexRevision;
     int firstPersonIndexBufferObject;
     ByteBuffer firstPersonIndexBuffer;
@@ -52,6 +60,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
     int positionBufferObject;
     int normalBufferObject;
     int uv0BufferObject;
+    int edgeScaleBufferObject;
     int boneIndicesBufferObject;
     int boneWeightsBufferObject;
 
@@ -124,11 +133,11 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
 
     int subMeshCount;
     ByteBuffer subMeshDataBuf;
+    ByteBuffer outlineSubMeshDataBuf;
     PoseStack currentDeliverStack;
     SkinningComputeShader.DispatchParams cachedDispatchParams;
 
     volatile boolean initialized;
-    long lastGpuUploadRevision = -1L;
     long lastBoneUploadBytes;
     long lastVertexMorphUploadBytes;
     long lastUvMorphUploadBytes;
@@ -176,6 +185,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
         int posVbo = 0;
         int norVbo = 0;
         int uv0Vbo = 0;
+        int edgeScaleVbo = 0;
         int boneIdxVbo = 0;
         int boneWgtVbo = 0;
         int colorVbo = 0;
@@ -194,6 +204,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
         int skinnedUvBuf = 0;
         ByteBuffer matMorphResultsByteBuf = null;
         ByteBuffer subMeshDataBufLocal = null;
+        ByteBuffer outlineSubMeshDataBufLocal = null;
         ByteBuffer firstPersonIndexBuffer = null;
         ByteBuffer firstPersonMatrixBuffer = null;
         ModelMaterial lightMapMaterial = null;
@@ -273,6 +284,10 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
             uv0Vbo = uv0BufferLease.buffer();
             uv0Buffer = uv0BufferLease.data();
 
+            ByteBuffer edgeScaleBuffer = com.shiroha.mmdskin.render.outline.EdgeScaleBufferHelper.loadHeapDirect(
+                    nativeBackend, model, vertexCount);
+            edgeScaleVbo = share(staticBuffers, "edgeScaleBuffer", edgeScaleBuffer).buffer();
+
             ByteBuffer boneIndicesByteBuffer = ByteBuffer.allocateDirect(vertexCount * 16);
             boneIndicesByteBuffer.order(ByteOrder.LITTLE_ENDIAN);
             if (nativeBackend.copyBoneIndicesToBuffer(model, boneIndicesByteBuffer, vertexCount) == 0) {
@@ -287,30 +302,25 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
             }
             boneWgtVbo = share(staticBuffers, "boneWeightsByteBuffer", boneWeightsByteBuffer).buffer();
 
-            ByteBuffer colorBuffer = ByteBuffer.allocateDirect(vertexCount * 16);
+            ByteBuffer colorBuffer = ByteBuffer.allocateDirect(16);
             colorBuffer.order(ByteOrder.LITTLE_ENDIAN);
-            for (int i = 0; i < vertexCount; i++) {
-                colorBuffer.putFloat(1.0f);
-                colorBuffer.putFloat(1.0f);
-                colorBuffer.putFloat(1.0f);
-                colorBuffer.putFloat(1.0f);
-            }
+            colorBuffer.putFloat(1.0f);
+            colorBuffer.putFloat(1.0f);
+            colorBuffer.putFloat(1.0f);
+            colorBuffer.putFloat(1.0f);
             colorBuffer.flip();
 
-            ByteBuffer uv1Buffer = ByteBuffer.allocateDirect(vertexCount * 8 + 8);
+            // [0..8): 普通/自定义着色器 (15, 15); [8..16): Iris 中性覆盖坐标 (0, 10)
+            ByteBuffer uv1Buffer = ByteBuffer.allocateDirect(16);
             uv1Buffer.order(ByteOrder.LITTLE_ENDIAN);
-            for (int i = 0; i < vertexCount; i++) {
-                uv1Buffer.putInt(15);
-                uv1Buffer.putInt(15);
-            }
-            // Iris 独立使用尾部坐标，不改变原版/自定义 shader 的 UV1。
+            uv1Buffer.putInt(15).putInt(15);
             uv1Buffer.putInt(0).putInt(10);
             uv1Buffer.flip();
             var uv1BufferLease = share(staticBuffers, "uv1Buffer", uv1Buffer);
             uv1Vbo = uv1BufferLease.buffer();
             uv1Buffer = uv1BufferLease.data();
 
-            ByteBuffer uv2Buffer = ByteBuffer.allocateDirect(vertexCount * 8);
+            ByteBuffer uv2Buffer = ByteBuffer.allocateDirect(8);
             uv2Buffer.order(ByteOrder.LITTLE_ENDIAN);
 
             var colorBufferLease = share(staticBuffers, "colorBuffer", colorBuffer);
@@ -318,7 +328,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
             colorBuffer = colorBufferLease.data();
 
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, uv2Vbo);
-            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, vertexCount * 8, GL46C.GL_DYNAMIC_DRAW);
+            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, 8, GL46C.GL_DYNAMIC_DRAW);
 
             mats = new ModelMaterial[nativeBackend.getMaterialCount(model)];
             for (int i = 0; i < mats.length; ++i) {
@@ -379,7 +389,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
                 ByteBuffer offsets = ByteBuffer.allocateDirect((int) size).order(ByteOrder.nativeOrder());
                 nativeBackend.copyGpuMorphOffsetsToBuffer(model, offsets);
                 offsets.clear();
-                morphBuffers[0] = share(staticBuffers, "vertexMorphOffsets", offsets).buffer();
+                morphBuffers[0] = share(staticBuffers, "vertexMorphOffsetsCsr", offsets).buffer();
             }
 
             nativeBackend.initGpuUvMorphData(model);
@@ -395,7 +405,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
                 ByteBuffer offsets = ByteBuffer.allocateDirect((int) size).order(ByteOrder.nativeOrder());
                 nativeBackend.copyGpuUvMorphOffsetsToBuffer(model, offsets);
                 offsets.clear();
-                uvMorphBuffers[0] = share(staticBuffers, "uvMorphOffsets", offsets).buffer();
+                uvMorphBuffers[0] = share(staticBuffers, "uvMorphOffsetsCsr", offsets).buffer();
                 skinnedUvBuf = SkinningComputeShader.createSkinnedUvBuffer(vertexCount);
             } else {
                 skinnedUvBuf = SkinningComputeShader.createSkinnedUvBuffer(vertexCount);
@@ -419,6 +429,43 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
             result.vertexArrayObject = vao;
             result.indexBufferObject = indexVbo;
             result.originalIndices = indexLease.data();
+
+            int lodCount = Math.max(1, nativeBackend.getLodLevelCount(model));
+            int[] lodIndexBuffers = new int[lodCount];
+            ByteBuffer[] lodIndexCpuBuffers = new ByteBuffer[lodCount];
+            int[] lodActiveVertexBuffers = new int[lodCount];
+            int[] lodActiveVertexCounts = new int[lodCount];
+            lodIndexBuffers[0] = indexVbo;
+            lodIndexCpuBuffers[0] = result.originalIndices;
+            lodActiveVertexBuffers[0] = 0;
+            lodActiveVertexCounts[0] = vertexCount;
+            int validLodCount = 1;
+            for (int lvl = 1; lvl < lodCount; lvl++) {
+                int lodIdxCnt = nativeBackend.getLodIndexCount(model, lvl);
+                int lodActCnt = nativeBackend.getLodActiveVertexCount(model, lvl);
+                if (lodIdxCnt <= 0 || lodActCnt <= 0 || indexElementSize != 4) {
+                    break;
+                }
+                ByteBuffer lodIdxBuf = ByteBuffer.allocateDirect(lodIdxCnt * 4).order(ByteOrder.nativeOrder());
+                int copiedIdx = nativeBackend.copyLodIndicesToBuffer(model, lvl, lodIdxBuf);
+                ByteBuffer lodActBuf = ByteBuffer.allocateDirect(lodActCnt * 4).order(ByteOrder.nativeOrder());
+                int copiedAct = nativeBackend.copyLodActiveVerticesToBuffer(model, lvl, lodActBuf);
+                if (copiedIdx != lodIdxCnt || copiedAct != lodActCnt) {
+                    break;
+                }
+                var lodIdxLease = share(staticBuffers, "lodIndex" + lvl, lodIdxBuf);
+                var lodActLease = share(staticBuffers, "lodActiveVerts" + lvl, lodActBuf);
+                lodIndexBuffers[validLodCount] = lodIdxLease.buffer();
+                lodIndexCpuBuffers[validLodCount] = lodIdxLease.data();
+                lodActiveVertexBuffers[validLodCount] = lodActLease.buffer();
+                lodActiveVertexCounts[validLodCount] = lodActCnt;
+                validLodCount++;
+            }
+            result.lodLevelCount = validLodCount;
+            result.lodIndexBuffers = java.util.Arrays.copyOf(lodIndexBuffers, validLodCount);
+            result.lodIndexCpuBuffers = java.util.Arrays.copyOf(lodIndexCpuBuffers, validLodCount);
+            result.lodActiveVertexBuffers = java.util.Arrays.copyOf(lodActiveVertexBuffers, validLodCount);
+            result.lodActiveVertexCounts = java.util.Arrays.copyOf(lodActiveVertexCounts, validLodCount);
             result.firstPersonIndexBufferObject = firstPersonIndexVbo;
             result.firstPersonIndexBuffer = firstPersonIndexBuffer;
             result.firstPersonMatrixBuffer = firstPersonMatrixBuffer;
@@ -427,6 +474,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
             result.positionBufferObject = posVbo;
             result.normalBufferObject = norVbo;
             result.uv0BufferObject = uv0Vbo;
+            result.edgeScaleBufferObject = edgeScaleVbo;
             result.boneIndicesBufferObject = boneIdxVbo;
             result.boneWeightsBufferObject = boneWgtVbo;
             result.colorBufferObject = colorVbo;
@@ -475,6 +523,9 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
             subMeshDataBufLocal = MemoryUtil.memAlloc(result.subMeshCount * 20);
             subMeshDataBufLocal.order(ByteOrder.LITTLE_ENDIAN);
             result.subMeshDataBuf = subMeshDataBufLocal;
+            outlineSubMeshDataBufLocal = MemoryUtil.memAlloc(result.subMeshCount * 20);
+            outlineSubMeshDataBufLocal.order(ByteOrder.LITTLE_ENDIAN);
+            result.outlineSubMeshDataBuf = outlineSubMeshDataBufLocal;
 
             result.cachedDispatchParams = new SkinningComputeShader.DispatchParams(
                     result.positionBufferObject,
@@ -532,6 +583,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
             if (uvMorphWeightsBuf != null) MemoryUtil.memFree(uvMorphWeightsBuf);
             if (matMorphResultsByteBuf != null) MemoryUtil.memFree(matMorphResultsByteBuf);
             if (subMeshDataBufLocal != null) MemoryUtil.memFree(subMeshDataBufLocal);
+            if (outlineSubMeshDataBufLocal != null) MemoryUtil.memFree(outlineSubMeshDataBufLocal);
             if (firstPersonIndexBuffer != null) MemoryUtil.memFree(firstPersonIndexBuffer);
             if (firstPersonMatrixBuffer != null) MemoryUtil.memFree(firstPersonMatrixBuffer);
             if (!textureKeys.isEmpty()) TextureRepository.releaseAll(textureKeys);

@@ -115,4 +115,16 @@ public interface NativeModelQueryPort {
     String getMaterialName(long modelHandle, int materialIndex);
 
     boolean isMaterialVisible(long modelHandle, int materialIndex);
+
+    default int getLodLevelCount(long modelHandle) {
+        return 1;
+    }
+
+    default int getLodIndexCount(long modelHandle, int lodLevel) {
+        return lodLevel == 0 ? (int) getIndexCount(modelHandle) : 0;
+    }
+
+    default int getLodActiveVertexCount(long modelHandle, int lodLevel) {
+        return lodLevel == 0 ? (int) getVertexCount(modelHandle) : 0;
+    }
 }

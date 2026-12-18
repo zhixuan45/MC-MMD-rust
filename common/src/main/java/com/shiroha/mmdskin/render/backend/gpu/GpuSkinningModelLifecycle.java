@@ -19,7 +19,8 @@ final class GpuSkinningModelLifecycle {
         total += target.staticBuffers.stream().mapToLong(ImmutableGpuBufferPool.Lease::accountedBytes).sum();
         total += target.nativeBackendPort().getFirstPersonIndexCount(target.nativeModelHandle()) > 0
                 ? target.nativeBackendPort().getIndexCount(target.nativeModelHandle()) * target.indexElementSize : 0;
-        total += (long) target.vertexCount * (8 + 12 * 2); // light coordinates and skinned position/normal
+        total += (long) target.vertexCount * (12 * 2); // skinned position/normal
+        total += 8; // shared divisor=1 uv2 light buffer
         total += (long) ShaderConstants.MAX_BONES * 64;
         total += target.getEyeEmissionVramUsage();
         total += target.translucentOrders.vramBytes();
@@ -45,7 +46,7 @@ final class GpuSkinningModelLifecycle {
         }
 
         long rustRam = target.nativeBackendPort().getModelMemoryUsage(target.nativeModelHandle());
-        long javaRam = (long) target.vertexCount * 8;
+        long javaRam = 32; // divisor=1 constant uv2 + cached views
         javaRam += target.staticBuffers.stream().mapToLong(ImmutableGpuBufferPool.Lease::accountedBytes).sum();
         if (target.firstPersonIndexBuffer != null) javaRam += target.firstPersonIndexBuffer.capacity();
         if (target.firstPersonMatrixBuffer != null) javaRam += target.firstPersonMatrixBuffer.capacity();
@@ -73,6 +74,9 @@ final class GpuSkinningModelLifecycle {
         }
         if (target.subMeshDataBuf != null) {
             javaRam += target.subMeshDataBuf.capacity();
+        }
+        if (target.outlineSubMeshDataBuf != null) {
+            javaRam += target.outlineSubMeshDataBuf.capacity();
         }
         return rustRam + javaRam + target.translucentOrders.ramBytes();
     }
@@ -146,6 +150,14 @@ final class GpuSkinningModelLifecycle {
             MemoryUtil.memFree(target.subMeshDataBuf);
             target.subMeshDataBuf = null;
         }
+        if (target.outlineSubMeshDataBuf != null) {
+            MemoryUtil.memFree(target.outlineSubMeshDataBuf);
+            target.outlineSubMeshDataBuf = null;
+        }
+        target.lodIndexBuffers = null;
+        target.lodIndexCpuBuffers = null;
+        target.lodActiveVertexBuffers = null;
+        target.lodActiveVertexCounts = null;
         if (target.firstPersonIndexBuffer != null) {
             MemoryUtil.memFree(target.firstPersonIndexBuffer);
             target.firstPersonIndexBuffer = null;

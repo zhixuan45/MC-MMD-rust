@@ -275,6 +275,14 @@ impl MmdModel {
         total += (self.update_positions_raw.capacity() * size_of::<f32>()) as u64;
         total += (self.update_normals_raw.capacity() * size_of::<f32>()) as u64;
         total += (self.update_uvs_raw.capacity() * size_of::<f32>()) as u64;
+        total += (self.edge_scales.capacity() * size_of::<f32>()) as u64;
+
+        // 多级 LOD 索引与活跃顶点缓冲
+        for lod in &self.lod_meshes {
+            total += (lod.indices.capacity() * size_of::<u32>()) as u64;
+            total += (lod.submeshes.capacity() * size_of::<SubMesh>()) as u64;
+            total += (lod.active_vertices.capacity() * size_of::<u32>()) as u64;
+        }
 
         // GPU 蒙皮缓冲区
         total += (self.bone_indices.capacity() * size_of::<i32>()) as u64;
@@ -282,13 +290,13 @@ impl MmdModel {
         total += (self.original_positions.capacity() * size_of::<f32>()) as u64;
         total += (self.original_normals.capacity() * size_of::<f32>()) as u64;
 
-        // GPU Morph 缓冲区（可能非常大）
-        total += (self.gpu_morph_offsets.capacity() * size_of::<f32>()) as u64;
+        // GPU Morph 缓冲区（CSR 稀疏）
+        total += (self.gpu_morph_offsets.capacity() * size_of::<u32>()) as u64;
         total += (self.gpu_morph_weights.capacity() * size_of::<f32>()) as u64;
         total += (self.vertex_morph_indices.capacity() * size_of::<usize>()) as u64;
 
-        // GPU UV Morph 缓冲区
-        total += (self.gpu_uv_morph_offsets.capacity() * size_of::<f32>()) as u64;
+        // GPU UV Morph 缓冲区（CSR 稀疏）
+        total += (self.gpu_uv_morph_offsets.capacity() * size_of::<u32>()) as u64;
         total += (self.gpu_uv_morph_weights.capacity() * size_of::<f32>()) as u64;
         total += (self.uv_morph_indices.capacity() * size_of::<usize>()) as u64;
 

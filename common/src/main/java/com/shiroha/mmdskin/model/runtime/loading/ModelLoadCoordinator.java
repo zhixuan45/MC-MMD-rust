@@ -248,6 +248,9 @@ public final class ModelLoadCoordinator {
     }
 
     private long loadNativeModel(ModelCatalogEntry modelInfo) {
+        if (modelInfo.isGLTF()) {
+            return runtimeAccessPort.loadGltfModel(modelInfo.getModelFilePath(), modelInfo.getFolderPath(), 3);
+        }
         if (modelInfo.isVRM()) {
             return runtimeAccessPort.loadVrmModel(modelInfo.getModelFilePath(), modelInfo.getFolderPath(), 3);
         }

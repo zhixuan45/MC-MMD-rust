@@ -39,6 +39,8 @@ public final class SkinLightingGlProbe {
             configure(shader);
             shadow(shader);
             slopedGlow(shader);
+            facingAttenuation(shader);
+            brightSkinNoBlowout(shader);
             glow(shader, "vanilla");
             ToonOutputProfile profile = ToonOutputProfile.resolve("fixture", "gbuffers_entities",
                     "albedo.rgb = pow(albedo.rgb, vec3(2.2)); /* DRAWBUFFERS:70 */ "
@@ -155,6 +157,54 @@ public final class SkinLightingGlProbe {
         GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, 0,
                 new float[]{-.25f,-.25f,0, .25f,-.25f,0, .25f,.25f,0, -.25f,.25f,0});
         System.out.println("PASS sloped skin does not occlude its own glow");
+    }
+
+    private static void facingAttenuation(ToonShaderCpu shader) {
+        GL46C.glDrawBuffer(GL46C.GL_COLOR_ATTACHMENT0);
+        GL46C.glReadBuffer(GL46C.GL_COLOR_ATTACHMENT0);
+        GL46C.glDisable(GL46C.GL_SCISSOR_TEST);
+        GL46C.glColorMaski(0, true, true, true, true);
+        shader.setSkinEmission(.5f);
+
+        GL46C.glClearBufferfv(GL46C.GL_COLOR, 0, new float[]{.03f, .03f, .03f, 1.0f});
+        GL46C.glDepthMask(true);
+        GL46C.glClearBufferfv(GL46C.GL_DEPTH, 0, new float[]{1});
+        normal(0, 0, 1);
+        SkinGlowPass.draw(shader, () -> capture(true), () -> capture(false));
+        float facingHalo = pixel(34, 48)[0];
+
+        GL46C.glClearBufferfv(GL46C.GL_COLOR, 0, new float[]{.03f, .03f, .03f, 1.0f});
+        GL46C.glDepthMask(true);
+        GL46C.glClearBufferfv(GL46C.GL_DEPTH, 0, new float[]{1});
+        normal(1, 0, 0);
+        SkinGlowPass.draw(shader, () -> capture(true), () -> capture(false));
+        float grazingHalo = pixel(34, 48)[0];
+
+        normal(0, 0, 1);
+        check(facingHalo > grazingHalo + .04f,
+                "camera-facing halo must exceed grazing halo: facing=" + facingHalo + ", grazing=" + grazingHalo);
+        check(grazingHalo > .035f,
+                "grazing halo should retain subtle whole-body base glow: " + grazingHalo);
+        System.out.println("PASS facing attenuation: facing=" + facingHalo + ", grazing=" + grazingHalo);
+    }
+
+    private static void brightSkinNoBlowout(ToonShaderCpu shader) {
+        GL46C.glDrawBuffer(GL46C.GL_COLOR_ATTACHMENT0);
+        GL46C.glReadBuffer(GL46C.GL_COLOR_ATTACHMENT0);
+        GL46C.glDisable(GL46C.GL_SCISSOR_TEST);
+        GL46C.glColorMaski(0, true, true, true, true);
+        GL46C.glClearBufferfv(GL46C.GL_COLOR, 0, new float[]{.90f, .80f, .74f, 1.0f});
+        GL46C.glDepthMask(true);
+        GL46C.glClearBufferfv(GL46C.GL_DEPTH, 0, new float[]{1});
+        shader.setSkinEmission(.6f);
+        normal(0, 0, 1);
+        SkinGlowPass.draw(shader, () -> capture(true), () -> capture(false));
+        float[] center = pixel(48, 48);
+        check(center[0] > .902f, "bright skin should receive gentle lift: " + center[0]);
+        check(center[0] < .98f, "bright skin must not blow out to pure white: " + center[0]);
+        check(center[0] > center[1] && center[1] > center[2],
+                "warm skin hue must be preserved: " + center[0] + "," + center[1] + "," + center[2]);
+        System.out.println("PASS bright skin no blowout: rgb=(" + center[0] + ", " + center[1] + ", " + center[2] + ")");
     }
 
     private static void glow(ToonShaderCpu shader, String name, int outputEncoding) throws Exception {

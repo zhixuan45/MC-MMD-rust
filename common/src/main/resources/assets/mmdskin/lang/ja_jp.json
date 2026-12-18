@@ -79,7 +79,7 @@
   "gui.mmdskin.mod_settings.toon_eye_emission": "瞳の発光強度",
   "gui.mmdskin.mod_settings.toon_eye_emission.tooltip": "0 で無効、100 が標準。瞳・虹彩の材質を識別し、黒い瞳孔と白目を維持します。周囲の光はシェーダーパックのブルーム設定に依存します。顔と共用のテクスチャや名前のない目は対象外です。",
   "gui.mmdskin.mod_settings.toon_skin_emission": "肌のソフト発光",
-  "gui.mmdskin.mod_settings.toon_skin_emission.tooltip": "認識された肌マテリアル（顔・肌・体など。目・髪・衣装・チークや影レイヤーは除外）に柔らかな自己発光を追加します。リニア空間でハイライトを滑らかに抑え、白飛びを防ぎます。0%で無効（初期値）。",
+  "gui.mmdskin.mod_settings.toon_skin_emission.tooltip": "認識された肌マテリアル（顔・肌・体など。目・髪・衣装・チークや影レイヤーは除外）を柔らかな全体発光体として扱い、カメラ正面で多段の微細な光拡散を加えます。リニア空間でハイライト余量を抑え、白飛びを防ぎます。0%で無効（初期値）。",
   "gui.mmdskin.mod_settings.toon_rim_power": "リムパワー",
   "gui.mmdskin.mod_settings.toon_rim_power.tooltip": "リムライトのシャープさ（1-10）、高いほどエッジが鋭い",
   "gui.mmdskin.mod_settings.toon_rim_intensity": "リム強度",

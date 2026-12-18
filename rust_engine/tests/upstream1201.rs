@@ -177,3 +177,92 @@ fn inertia_uses_block_velocity_without_frame_time_amplification() {
     assert!((velocity.z - 0.3 * dt).abs() < 1e-5, "velocity={velocity:?}");
     assert!(velocity.x.abs() < 1e-5 && velocity.y.abs() < 1e-5);
 }
+
+#[test]
+fn resync_does_not_recreate_kinematic_velocity_from_the_previous_pose() {
+    let _test = PHYSICS_TEST_LOCK.lock().unwrap();
+    let mut physics = MMDPhysics::new().unwrap();
+    let dt = 1.0 / 60.0;
+    physics.build_physics(&[body(0, RigidBodyMode::Static)], &[], &[Mat4::IDENTITY]);
+    physics.initialize(&[Mat4::IDENTITY]);
+    physics.step_simulation(dt);
+    let pose = Mat4::from_translation(Vec3::X * 8.0) * Mat4::from_rotation_y(1.0);
+    physics.initialize(&[pose]);
+    physics.sync_bodies(&[pose]);
+    physics.step_simulation(dt);
+    let anchor = &physics.body_snapshots_matching("")[0];
+    assert!(anchor.linear_velocity.length() < 1e-4);
+    assert!(anchor.angular_velocity.length() < 1e-4);
+}
+
+#[test]
+fn hanging_garment_keeps_bind_curve_and_still_swings_on_turn() {
+    use mmd::pmx::joint::{Joint, JointType};
+    use mmd_engine::physics::{get_config, set_config};
+
+    let _test = PHYSICS_TEST_LOCK.lock().unwrap();
+    let original = get_config();
+    let simulate = |name: &str, strength: f32| {
+        let mut bodies = [
+            body(0, RigidBodyMode::Static),
+            body(1, RigidBodyMode::DynamicWithBonePosition),
+            body(2, RigidBodyMode::DynamicWithBonePosition),
+        ];
+        for (i, rb) in bodies.iter_mut().enumerate() {
+            rb.local_name = format!("{name}{i}");
+            rb.rotation = [0.0; 3];
+            rb.position = [[0., 5., 0.], [0., 3., 0.5], [0., 1., 1.5]][i];
+            rb.move_attenuation = 0.8;
+            rb.rotation_attenuation = 0.8;
+        }
+        let joints = [0, 1].map(|i| Joint {
+            local_name: String::new(),
+            universal_name: String::new(),
+            type_: JointType::Spring6DOF,
+            rigid_body_a_index: i,
+            rigid_body_b_index: i + 1,
+            position: [0., 4.0 - 2.0 * i as f32, i as f32],
+            rotation: [0.; 3],
+            position_min: [0.; 3],
+            position_max: [0.; 3],
+            rotation_min: [-0.8; 3],
+            rotation_max: [0.8; 3],
+            position_spring: [0.; 3],
+            rotation_spring: [20.; 3],
+        });
+        let bind = [Mat4::IDENTITY; 3];
+        let mut world = MMDPhysics::new().unwrap();
+        world.build_physics(&bodies, &joints, &bind);
+        world.initialize(&bind);
+        let mut config = original.clone();
+        config.inertia_strength = strength;
+        set_config(config);
+        let mut rest = Vec3::ZERO;
+        let mut swing = 0.0_f32;
+        let mut point = Vec3::ZERO;
+        // 先给受重力加载的两节摆链六秒静置，再转身并观察回摆。
+        let settle = 6 * 60;
+        for i in 0..(2 * settle + 30) {
+            let yaw = ((i as f32 - settle as f32) / 30.0).clamp(0.0, 1.0) * 1.5;
+            world.sync_bodies_with_model_velocity(&bind, 1.0 / 60.0, Mat4::from_rotation_y(yaw));
+            world.step_simulation(1.0 / 60.0);
+            point = world.body_snapshots_matching("")[2]
+                .simulation_transform
+                .w_axis
+                .truncate();
+            if i == settle - 1 {
+                rest = point;
+            } else if i >= settle {
+                swing = swing.max((point.x - rest.x).abs());
+            }
+        }
+        set_config(original.clone());
+        (rest, swing, point)
+    };
+    let (hair, _, _) = simulate("後髪", 0.3);
+    let (rest, swing, end) = simulate("後裾", 0.3);
+    let (_, disabled, _) = simulate("後裾", 0.0);
+    assert!(rest.z > hair.z + 0.4 && rest.z > 1.2, "{rest:?} vs {hair:?}");
+    assert!(disabled < 0.001 && swing > 0.05, "{disabled} vs {swing}");
+    assert!(end.distance(rest) < 0.05, "{end:?} vs {rest:?}");
+}

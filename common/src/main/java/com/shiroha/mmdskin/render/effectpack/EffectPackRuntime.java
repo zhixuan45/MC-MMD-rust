@@ -66,10 +66,15 @@ public final class EffectPackRuntime {
     }
     public static EffectPackRuntime active() { return instance; }
     public Path library() { return library; }
+    public Path config() { return config; }
     public EffectPackSettings settings() { return settings; }
     public FxPackLibrary.Scan scan() { return scan; }
     public List<String> problems() { return List.copyOf(problems.values()); }
-    public FxEffect effect(String id) { return effects.get(id); }
+    public FxEffect effect(String id) {
+        if (id == null || id.isEmpty()) return null;
+        FxEffect found = effects.get(id);
+        return found != null ? found : StylePackImporter.builtin(id);
+    }
     public FxEffect current() { return current; }
     public boolean enabled() { return program.enabled(); }
     public FxProgram program() { return program; }
@@ -132,6 +137,7 @@ public final class EffectPackRuntime {
         problems.keySet().removeIf(key -> !key.equals("config") && !key.equals("save"));
         scan = result;
         var next = new LinkedHashMap<String, FxEffect>();
+        for (FxEffect preset : StylePackImporter.builtinPresets()) next.put(preset.id(), preset);
         for (FxEffect effect : scan.effects()) next.put(effect.id(), effect);
         effects = Map.copyOf(next);
         for (String id : new String[]{settings.characters, settings.scenes, settings.world})
@@ -188,7 +194,18 @@ public final class EffectPackRuntime {
     }
 
     public int texture(FxEffect effect, FxEffect.Channel channel) {
-        String path = effect.root().resolve(channel.file()).toString();
+        return channel == null ? 0 : texture(effect, channel.file());
+    }
+
+    public int texture(FxEffect effect, String relativeFile) {
+        if (effect == null || effect.root() == null || relativeFile == null || relativeFile.isBlank()) return 0;
+        String path;
+        try {
+            path = FxPaths.resolve(effect.root(), effect.root(), relativeFile).toString();
+        } catch (IOException e) {
+            problem("texture:" + relativeFile, "FX 贴图路径不合法: " + relativeFile);
+            return 0;
+        }
         Integer existing = textures.get(path);
         if (existing != null) return existing;
         if (textures.size() >= MAX_TEXTURE_ENTRIES) {
@@ -202,7 +219,7 @@ public final class EffectPackRuntime {
             TextureRepository.addRef(path);
             texturePixels += texture.width * texture.height;
         } else {
-            problem("texture:" + path, "FX 贴图加载失败或超出预算: " + channel.file());
+            problem("texture:" + path, "FX 贴图加载失败或超出预算: " + relativeFile);
         }
         textures.put(path, id);
         return id;

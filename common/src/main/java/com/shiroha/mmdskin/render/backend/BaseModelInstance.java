@@ -213,7 +213,11 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     public final void bindEyeEmission(ToonShaderBase shader, int vertexCount, float strength) {
-        if (strength > 0.0f && !eyeEmissionInitialized) {
+        bindEyeEmission(shader, vertexCount, strength, strength > 0.0f);
+    }
+
+    public final void bindEyeEmission(ToonShaderBase shader, int vertexCount, float strength, boolean ensureBuffer) {
+        if (ensureBuffer && !eyeEmissionInitialized) {
             eyeEmissionInitialized = true;
             eyeEmissionBuffer = EyeEmissionBuffer.create(backendPort(), model, vertexCount);
         }

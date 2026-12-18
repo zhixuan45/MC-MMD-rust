@@ -3,11 +3,14 @@
 layout(location = 0) in vec3 Position;
 layout(location = 1) in vec3 Normal;
 layout(location = 2) in vec2 UV0;
+layout(location = 3) in float EdgeScale;
 
 uniform mat4 ProjMat;
 uniform mat4 ModelViewMat;
 uniform float OutlineWidth;
 uniform vec3 LightDir;
+
+/* MMD_FX_STYLEPACK_VERT */
 
 out vec3 viewNormal;
 out vec3 viewPos;
@@ -32,6 +35,7 @@ void main() {
         float distanceFade = clamp(1.0 - (viewDepth - 25.0) / 15.0, 0.0, 1.0);
         expansion = OutlineWidth * outlineScale * distanceFade;
     }
+    expansion *= mmdFxStyleOutlineWidthScale() * clamp(EdgeScale, 0.0, 4.0);
     surfaceViewPos = vPos.xyz;
     vPos.xyz += transformedNormal * expansion;
     gl_Position = ProjMat * vPos;

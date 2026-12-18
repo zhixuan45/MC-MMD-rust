@@ -33,13 +33,14 @@ class ModelRepositorySceneTest {
         try {
             defaultAnimations.set(null, root.toString());
             customAnimations.set(null, root.toString());
-            for (String format : List.of("pmx", "pmd", "vrm")) {
+            for (String format : List.of("pmx", "pmd", "vrm", "glb", "gltf")) {
                 Path folder = Files.createDirectories(root.resolve("SceneModel/stage-" + format));
                 Path file = Files.writeString(folder.resolve("stage." + format), "native load is stubbed");
                 Files.writeString(folder.resolve("model.properties"), "source=scene\n");
+                boolean isGltf = format.equals("glb") || format.equals("gltf");
                 ModelCatalogEntry entry = new ModelCatalogEntry(folder.getFileName().toString(),
                         folder.toString(), file.toString(), file.getFileName().toString(),
-                        format.equals("pmd"), format.equals("vrm"), Files.size(file));
+                        format.equals("pmd"), format.equals("vrm"), isGltf, Files.size(file));
                 models.set(catalog, List.of(entry));
                 timestamp.set(catalog, System.currentTimeMillis());
                 assertSceneLoad(entry, format);
@@ -72,7 +73,7 @@ class ModelRepositorySceneTest {
                 (proxy, method, args) -> {
                     return switch (method.getName()) {
                         case "isRenderingShadows" -> false;
-                        case "loadPmxModel", "loadPmdModel", "loadVrmModel" -> {
+                        case "loadPmxModel", "loadPmdModel", "loadVrmModel", "loadGltfModel" -> {
                             assertEquals(entry.getModelFilePath(), args[0]);
                             assertEquals(entry.getFolderPath(), args[1]);
                             nativeLoader.set(method.getName());
@@ -100,7 +101,10 @@ class ModelRepositorySceneTest {
                 while ((result = repository.acquire(request)) == null) Thread.sleep(5);
                 return result;
             });
-            assertEquals("load" + format.substring(0, 1).toUpperCase() + format.substring(1) + "Model", nativeLoader.get());
+            String expectedLoader = (format.equals("glb") || format.equals("gltf"))
+                    ? "loadGltfModel"
+                    : "load" + format.substring(0, 1).toUpperCase() + format.substring(1) + "Model";
+            assertEquals(expectedLoader, nativeLoader.get());
             assertEquals("scene", loaded.properties.getProperty("source"));
             assertSame(loaded, repository.acquire(request));
             assertFalse(repository.isPending(request));

@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use glam::{Mat3, Mat4, Vec3};
+use glam::{Mat4, Vec3};
 
 use mmd::pmx::joint::Joint as PmxJoint;
 use mmd::pmx::rigid_body::RigidBody as PmxRigidBody;
@@ -13,8 +13,10 @@ use mmd::pmx::rigid_body::RigidBody as PmxRigidBody;
 use super::bullet_ffi::{self, BulletWorld};
 use super::config::get_config;
 use super::environment_colliders::EnvironmentColliders;
+use super::garment_support::GarmentSupport;
 use super::mmd_joint::MmdJointData;
 use super::mmd_rigid_body::{MmdRigidBodyData, PhysicsMode};
+use super::root_motion::RootMotion;
 use crate::physics::tail_forces::TailForceState;
 use crate::physics::tail_idle_motion::TailIdleMotion;
 
@@ -41,8 +43,10 @@ pub struct MMDPhysics {
     /// 动态骨骼变换结果缓冲区（复用内存）
     dynamic_bone_buf: Vec<(usize, Mat4)>,
 
-    /// 上一帧模型世界位置（用于计算移动速度实现惯性）
-    prev_model_position: Option<Vec3>,
+    root_motion: RootMotion,
+    jointed: Vec<bool>,
+    garment_support: Vec<GarmentSupport>,
+    gravity: std::cell::Cell<Vec3>,
     tail_forces: TailForceState,
     tail_blocks_per_model_unit: f32,
     tail_motion: Vec<TailIdleMotion>,
@@ -72,7 +76,10 @@ impl MMDPhysics {
             max_substep_count: config.max_substep_count,
             dynamic_bone_indices: HashSet::new(),
             dynamic_bone_buf: Vec::new(),
-            prev_model_position: None,
+            root_motion: RootMotion::default(),
+            jointed: Vec::new(),
+            garment_support: Vec::new(),
+            gravity: std::cell::Cell::new(Vec3::Y * config.gravity_y),
             tail_forces: TailForceState::default(),
             tail_blocks_per_model_unit: 0.09,
             tail_motion: Vec::new(),
@@ -89,6 +96,7 @@ impl MMDPhysics {
         pmx_rigid_bodies: &[PmxRigidBody],
         pmx_joints: &[PmxJoint],
         bone_transforms: &[Mat4],
+        bone_names: &[String],
     ) {
         let config = get_config();
 
@@ -121,6 +129,7 @@ impl MMDPhysics {
         }
 
         self.tail_motion.resize(self.rigid_bodies.len(), TailIdleMotion::default());
+        self.jointed.resize(self.rigid_bodies.len(), false);
 
         // 第二步：统一将已存储的刚体添加到世界
         // 此时所有权已在 self.rigid_bodies 中，panic 时 Drop 链会正确清理
@@ -135,6 +144,7 @@ impl MMDPhysics {
         // 第三步：创建关节并存入 Vec
         if config.joints_enabled {
             self.joints.reserve(pmx_joints.len());
+            let mut connected = Vec::with_capacity(pmx_joints.len());
 
             for pmx_joint in pmx_joints {
                 let rb_a_idx = pmx_joint.rigid_body_a_index as usize;
@@ -160,11 +170,22 @@ impl MMDPhysics {
 
                 let joint_data =
                     MmdJointData::from_pmx(pmx_joint, rb_a_body, rb_b_body, rb_a_init, rb_b_init);
+                if joint_data.constraint.is_some() {
+                    connected.push(pmx_joint);
+                    self.jointed[rb_a_idx] = true;
+                    self.jointed[rb_b_idx] = true;
+                }
 
                 // 先存入 Vec，再添加到世界
                 self.joints.push(joint_data);
             }
 
+            self.garment_support = GarmentSupport::collect(
+                pmx_rigid_bodies,
+                &connected,
+                bone_names,
+                &self.rigid_bodies,
+            );
             // 统一添加约束到世界
             for joint_data in &self.joints {
                 if let Some(ref constraint) = joint_data.constraint {
@@ -235,40 +256,30 @@ impl MMDPhysics {
         }
     }
 
-    /// 同步运动学刚体并传递模型移动速度（实现惯性）
-    ///
-    /// 原理：物理在模型局部空间运行，角色世界移动对物理不可见。
-    /// 第一步：同步 FollowBone 刚体到骨骼位置。
-    /// 第二步：计算模型世界速度，转换到物理空间后取反，
-    ///        对动态刚体施加 F = m * a_drag，
-    ///        产生与移动方向相反的惯性力（头发/裙子自然后拽）。
+    /// 在模型局部物理空间传递世界平移和绕竖轴转动的惯性。
     pub fn sync_bodies_with_model_velocity(
         &mut self,
         bone_transforms: &[Mat4],
         delta_time: f32,
         model_transform: Mat4,
     ) {
-        let config = get_config();
+        // 惯性滑块变化不会重建 Bullet 世界，读取宿主当前值。
+        let config = crate::physics::config::get_config();
         let dt = delta_time.max(0.001);
-        let curr_pos = model_transform.w_axis.truncate();
-
-        // 计算模型世界速度
-        let model_velocity = if let Some(prev_pos) = self.prev_model_position {
-            (curr_pos - prev_pos) / dt
-        } else {
-            Vec3::ZERO
-        };
-        self.prev_model_position = Some(curr_pos);
-
-        // 第一步：同步运动学刚体位置
+        let motion = self.root_motion.sample(
+            model_transform,
+            dt,
+            config.inertia_strength,
+            self.tail_blocks_per_model_unit,
+        );
         self.sync_bodies(bone_transforms);
+        for support in &self.garment_support {
+            support.apply(&self.rigid_bodies, self.gravity.get());
+        }
 
-        // 第二步：给动态刚体施加普通惯性和尾巴闲置抬起。
-        let movement_active = config.inertia_strength > 0.0
-            && model_velocity.length_squared() > 1e-8;
         let idle_lift = self.tail_forces.advance_idle_wave(
             dt,
-            model_velocity,
+            motion.world_velocity,
             config.gravity_y.abs(),
             config.inertia_strength,
         );
@@ -281,38 +292,9 @@ impl MMDPhysics {
                 }
             }
         }
-        if movement_active || idle_lift > 0.0 {
-            // 钳制世界速度（20 blocks/s 覆盖疾跑+速度药水，超出视为传送）
-            let speed_sq = model_velocity.length_squared();
-            let max_speed = 20.0_f32;
-            let world_vel = if speed_sq > max_speed * max_speed {
-                model_velocity * (max_speed / speed_sq.sqrt())
-            } else {
-                model_velocity
-            };
-
-            // 世界速度 → 模型局部空间（R^T * v_world）
-            let rot_inv = Mat3::from_mat4(model_transform).transpose();
-            let local_vel = rot_inv * world_vel;
-
-            // 模型局部空间惯性（Z-flip 坐标系中 Z 方向需取反）
-            let inertia_accel = if movement_active {
-                Vec3::new(
-                    -local_vel.x * config.inertia_strength,
-                    -local_vel.y * config.inertia_strength,
-                    local_vel.z * config.inertia_strength,
-                )
-            } else {
-                Vec3::ZERO
-            };
-
-            // 最大加速度 = max_linear_velocity * physics_fps
-            // 确保单个物理子步内速度增量不超过 max_linear_velocity
+        let moving = motion.active();
+        if moving || idle_lift > 0.0 {
             let max_accel = config.max_linear_velocity * self.fps;
-
-            // inertia_accel 已经是按模型速度和惯性强度得到的加速度。
-            // 这里直接使用 F = m * a；再除以 dt 会在 60 FPS 下额外放大约 60 倍，
-            // 使 PMX 的默认惯性值产生明显拖尾。
             for (body_index, rb_data) in self.rigid_bodies.iter().enumerate() {
                 if rb_data.physics_mode == PhysicsMode::FollowBone {
                     continue;
@@ -333,7 +315,13 @@ impl MMDPhysics {
                         } else {
                             Vec3::ZERO
                         };
-                        let mut force = (inertia_accel + idle_accel) * mass;
+                        // 无约束刚体没有跟随锚点，只保留原本的匀速拖拽。
+                        let inertia = if moving && self.jointed[body_index] {
+                            motion.at(body.get_simulation_transform().w_axis.truncate())
+                        } else {
+                            Vec3::ZERO
+                        };
+                        let mut force = (motion.drag + inertia + idle_accel) * mass;
                         // 钳制力：限制加速度上限
                         let max_force = max_accel * mass;
                         let force_sq = force.length_squared();
@@ -426,6 +414,7 @@ impl MMDPhysics {
     ///
     /// 在骨骼初始姿态确定后调用，将所有刚体设置到正确的初始位置（左手空间）。
     pub fn initialize(&mut self, bone_transforms: &[Mat4]) {
+        self.root_motion = RootMotion::default();
         for rb_data in &self.rigid_bodies {
             let bone_idx = rb_data.bone_index;
             if bone_idx < 0 || (bone_idx as usize) >= bone_transforms.len() {
@@ -436,24 +425,20 @@ impl MMDPhysics {
                 let bone_left = super::inv_z(bone_transforms[bone_idx as usize]);
                 let body_matrix = rb_data.compute_body_matrix(bone_left);
                 body.set_transform(body_matrix);
-                body.set_linear_velocity(0.0, 0.0, 0.0);
-                body.set_angular_velocity(0.0, 0.0, 0.0);
-                body.clear_forces();
+                body.reset_motion();
             }
         }
     }
 
     /// 重置物理系统
     pub fn reset(&mut self) {
-        self.prev_model_position = None;
+        self.root_motion = RootMotion::default();
         self.tail_forces.reset();
         self.tail_motion.fill(TailIdleMotion::default());
         for rb_data in &self.rigid_bodies {
             if let Some(ref body) = rb_data.bullet_body {
                 body.set_transform(rb_data.initial_transform);
-                body.set_linear_velocity(0.0, 0.0, 0.0);
-                body.set_angular_velocity(0.0, 0.0, 0.0);
-                body.clear_forces();
+                body.reset_motion();
             }
         }
     }
@@ -465,20 +450,19 @@ impl MMDPhysics {
 
     /// 长帧/传送后保留当前姿态，只清除速度与力，避免下一帧继续拉伸约束链。
     pub fn recover_after_large_delta(&mut self) {
-        self.prev_model_position = None;
+        self.root_motion = RootMotion::default();
         self.tail_forces.reset();
         self.tail_motion.fill(TailIdleMotion::default());
         for rb_data in &self.rigid_bodies {
             if let Some(ref body) = rb_data.bullet_body {
-                body.set_linear_velocity(0.0, 0.0, 0.0);
-                body.set_angular_velocity(0.0, 0.0, 0.0);
-                body.clear_forces();
+                body.reset_motion();
             }
         }
     }
 
     /// 设置重力
     pub fn set_gravity(&self, x: f32, y: f32, z: f32) {
+        self.gravity.set(Vec3::new(x, y, z));
         self.world.set_gravity(x, y, z);
     }
 

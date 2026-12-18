@@ -5,9 +5,11 @@ use glam::{Mat4, Vec3};
 pub mod bullet_ffi;
 pub mod config;
 pub mod environment_colliders;
+mod garment_support;
 mod mmd_joint;
 mod mmd_physics;
 mod mmd_rigid_body;
+mod root_motion;
 
 /// Z 轴翻转变换（左手 ↔ 右手坐标系转换，与 saba InvZ 一致）
 ///

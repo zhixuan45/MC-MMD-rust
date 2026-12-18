@@ -36,6 +36,8 @@ public class NativeFunc {
 
     public native long LoadModelVRM(String filename, String dir, long layerCount);
 
+    public native long LoadModelGLTF(String filename, String dir, long layerCount);
+
     public native boolean IsVrmModel(long model);
 
     public native void DeleteModel(long model);
@@ -59,6 +61,10 @@ public class NativeFunc {
     public native long GetNormals(long model);
 
     public native long GetUVs(long model);
+
+    public native long GetEdgeScales(long model);
+
+    public native int CopyEdgeScalesToBuffer(long model, ByteBuffer buffer, int vertexCount);
 
     public native long GetIndexElementSize(long model);
 
@@ -363,6 +369,20 @@ public class NativeFunc {
     public native int CopyMaterialMorphResultsToBuffer(long model, java.nio.ByteBuffer buffer);
 
     public native int BatchGetSubMeshData(long model, java.nio.ByteBuffer buffer, boolean firstPersonView);
+
+    public native int GetLodLevelCount(long model);
+
+    public native int GetLodIndexCount(long model, int lodLevel);
+
+    public native int CopyLodIndicesToBuffer(long model, int lodLevel, java.nio.ByteBuffer buffer);
+
+    public native int GetLodActiveVertexCount(long model, int lodLevel);
+
+    public native int CopyLodActiveVerticesToBuffer(long model, int lodLevel, java.nio.ByteBuffer buffer);
+
+    public native int BatchGetSubMeshDataForLod(long model, java.nio.ByteBuffer buffer, int lodLevel, boolean firstPersonView);
+
+    public native void SetLodCacheDir(String dir);
 
     /** 只读问题诊断快照；flags 的低三位选择类别，0x100 请求静态详情。 */
     public native String GetIssueDebugDiagnostic(long model, int flags);

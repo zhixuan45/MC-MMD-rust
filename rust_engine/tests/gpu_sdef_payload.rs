@@ -9,6 +9,7 @@ fn gpu_payload_keeps_sdef_as_explicit_bdef2_approximation() {
             position: Vec3::ZERO,
             normal: Vec3::Y,
             uv: Vec2::ZERO,
+            edge_scale: 1.0,
         })
         .collect();
     model.weights = vec![

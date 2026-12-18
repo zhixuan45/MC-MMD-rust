@@ -57,6 +57,11 @@ public final class DefaultModelRuntimeAccessPort implements ModelRuntimeAccessPo
     }
 
     @Override
+    public long loadGltfModel(String modelFilePath, String modelDir, long layerCount) {
+        return nativeModelLoadPort.loadGltfModel(modelFilePath, modelDir, layerCount);
+    }
+
+    @Override
     public int getMaterialCount(long modelHandle) {
         return nativeModelPort.getMaterialCount(modelHandle);
     }

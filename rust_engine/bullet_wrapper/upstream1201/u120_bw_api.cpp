@@ -404,6 +404,25 @@ void u120_bw_rigid_body_clear_forces(U120_BW_RigidBody* rb) {
     body->clearForces();
 }
 
+void u120_bw_rigid_body_reset_motion(U120_BW_RigidBody* rb) {
+    if (!rb) return;
+    auto* body = (btRigidBody*)rb;
+    const btVector3 zero(0, 0, 0);
+    body->setLinearVelocity(zero);
+    body->setAngularVelocity(zero);
+    body->clearForces();
+    // saveKinematicState derives velocity from this pose on the next substep.
+    body->setInterpolationWorldTransform(body->getWorldTransform());
+    body->setInterpolationLinearVelocity(zero);
+    body->setInterpolationAngularVelocity(zero);
+    body->updateInertiaTensor();
+}
+
+void u120_bw_rigid_body_apply_torque(U120_BW_RigidBody* rb, float x, float y, float z) {
+    if (!rb) return;
+    ((btRigidBody*)rb)->applyTorque(btVector3(x, y, z));
+}
+
 void u120_bw_rigid_body_apply_central_force(U120_BW_RigidBody* rb, float x, float y, float z) {
     if (!rb) return;
     btRigidBody* body = (btRigidBody*)rb;

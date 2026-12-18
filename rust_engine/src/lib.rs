@@ -53,6 +53,9 @@ pub enum MmdError {
     #[error("VRM parse error: {0}")]
     VrmParse(String),
 
+    #[error("glTF parse error: {0}")]
+    GltfParse(String),
+
     #[error("FBX parse error: {0}")]
     FbxParse(String),
 }

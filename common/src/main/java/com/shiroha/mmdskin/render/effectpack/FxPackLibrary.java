@@ -32,8 +32,9 @@ public final class FxPackLibrary {
         try (var paths = Files.walk(searchRoot, 32)) {
             List<Path> entries = paths.limit(MAX_FILES * 4L + 1).toList();
             if (entries.size() > MAX_FILES * 4) throw new IOException("效果库目录条目过多");
-            List<Path> files = entries.stream().filter(p -> p.toString().toLowerCase(Locale.ROOT).endsWith(".fx")
-                            || p.toString().toLowerCase(Locale.ROOT).endsWith(".fxgraph.json"))
+            List<Path> files = entries.stream()
+                    .filter(p -> !isInternalConvertedEntry(searchRoot, p))
+                    .filter(FxPackLibrary::isEffectFile)
                     .sorted().limit(MAX_FILES + 1).toList();
             if (files.size() > MAX_FILES) throw new IOException("FX 文件数量超限");
             for (Path file : files) {
@@ -44,7 +45,10 @@ public final class FxPackLibrary {
                     // 库中的每个顶层目录为独立包，不允许跨包 include/贴图。
                     if (!Files.isDirectory(packRoot)) throw new IOException("FX 必须放在效果包子目录内");
                     String source = budget.read(file);
-                    FxEffect effect = file.toString().toLowerCase(Locale.ROOT).endsWith(".fxgraph.json")
+                    String lower = file.getFileName().toString().toLowerCase(Locale.ROOT);
+                    FxEffect effect = isStylePackFile(lower)
+                            ? StylePackImporter.parse(packRoot, file, source, id, budget)
+                            : lower.endsWith(".fxgraph.json")
                             ? FxWorldGraph.parse(packRoot, file, source, id, budget)
                             : source.contains("material_common_2.0.fxsub")
                             ? RayMaterialImporter.parse(packRoot, file, source, id, budget)
@@ -60,9 +64,9 @@ public final class FxPackLibrary {
         source = source.toAbsolutePath().normalize();
         library = library.toAbsolutePath().normalize();
         if (!Files.exists(source) || source.startsWith(library) || library.startsWith(source))
-            throw new IOException("请选择效果库以外的 ZIP、FX 或资源目录");
+            throw new IOException("请选择效果库以外的 ZIP、FX、StylePack 或资源目录");
         Files.createDirectories(library);
-        String base = source.getFileName().toString().replaceAll("[^\\p{L}\\p{N}._-]", "_").replaceFirst("(?i)\\.(zip|fx)$", "");
+        String base = source.getFileName().toString().replaceAll("[^\\p{L}\\p{N}._-]", "_").replaceFirst("(?i)\\.(zip|fx|stylepack\\.json|json)$", "");
         if (base.isBlank()) base = "effects";
         Path destination = Files.createTempDirectory(library, base + "-");
         long[] size = {0};
@@ -113,7 +117,19 @@ public final class FxPackLibrary {
                         if (queue.size() > MAX_FILES) throw new IOException("依赖文件数量超限");
                     }
                 }
-            } else throw new IOException("请选择 ZIP、FX 或资源目录");
+            } else if (isStylePackFile(source.getFileName().toString().toLowerCase(Locale.ROOT))) {
+                var budget = new FxSource.Budget();
+                String content = budget.read(source);
+                Path target = FxPaths.resolve(destination, destination, source.getFileName().toString());
+                try (InputStream in = Files.newInputStream(source)) { copy(in, target, size, count); }
+                for (String texRef : StylePackImporter.referencedTextures(content)) {
+                    Path dep = FxPaths.resolve(source.getParent(), source.getParent(), texRef);
+                    if (Files.isRegularFile(dep)) {
+                        Path depTarget = FxPaths.resolve(destination, destination, source.getParent().relativize(dep).toString());
+                        if (!Files.exists(depTarget)) try (InputStream in = Files.newInputStream(dep)) { copy(in, depTarget, size, count); }
+                    }
+                }
+            } else throw new IOException("请选择 ZIP、FX、StylePack 或资源目录");
             Scan result = scan(library, destination);
             String prefix = destination.getFileName() + "/";
             var report = new java.util.LinkedHashMap<String, Object>();
@@ -126,11 +142,17 @@ public final class FxPackLibrary {
             for (FxEffect effect : result.effects()) {
                 if (!effect.id().startsWith(prefix)) continue;
                 String local = effect.id().substring(prefix.length());
-                String generated = "_converted/" + local + (effect.graph() != null ? ".graph.json" : effect.supportsWorld() ? ".glsl" : ".material.json");
+                String generated = "_converted/" + local + (effect.graph() != null ? ".graph.json"
+                        : effect.kind() == FxEffect.Kind.STYLE_PACK ? ".stylepack.meta.json"
+                        : effect.supportsWorld() ? ".glsl" : ".material.json");
                 Path output = FxPaths.resolve(destination, destination, generated);
                 Files.createDirectories(output.getParent());
                 Files.writeString(output, effect.graph() != null ? gson.toJson(java.util.Map.of("format", 1, "output", effect.graph().output(),
                         "passes", effect.graph().stages().stream().map(s -> java.util.Map.of("name", s.name(), "input", s.input(), "output", s.output(), "colorFunction", s.effect().colorFunction())).toList()))
+                        : effect.kind() == FxEffect.Kind.STYLE_PACK && effect.stylePack() != null
+                        ? gson.toJson(java.util.Map.of("schema_version", effect.stylePack().schemaVersion(),
+                                "id", effect.stylePack().packId(), "preset_family", effect.stylePack().presetFamily(),
+                                "toon_steps", effect.stylePack().toonSteps(), "tone_map", effect.stylePack().toneMapOp()))
                         : effect.supportsWorld() ? effect.colorFunction()
                         : gson.toJson(java.util.Map.of("format", 1, "channels", effect.channels(), "alpha", effect.alpha())));
                 converted.add(new MapEntry(local, effect.kind().name(), generated));
@@ -163,5 +185,22 @@ public final class FxPackLibrary {
             }
         }
     }
+    private static boolean isInternalConvertedEntry(Path root, Path path) {
+        Path rel = root.relativize(path);
+        for (int i = 0; i < rel.getNameCount(); i++) {
+            if ("_converted".equals(rel.getName(i).toString())) return true;
+        }
+        return false;
+    }
+
+    private static boolean isEffectFile(Path path) {
+        String lower = path.getFileName().toString().toLowerCase(Locale.ROOT);
+        return lower.endsWith(".fx") || lower.endsWith(".fxgraph.json") || isStylePackFile(lower);
+    }
+
+    private static boolean isStylePackFile(String lowerFileName) {
+        return lowerFileName.endsWith(".stylepack.json") || lowerFileName.equals("stylepack.json");
+    }
+
     private FxPackLibrary() { }
 }
