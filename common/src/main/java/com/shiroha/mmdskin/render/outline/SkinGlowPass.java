@@ -21,6 +21,7 @@ public final class SkinGlowPass {
     private static final int[] framebuffers = new int[TARGET_COUNT];
     private static final int[] colors = new int[TARGET_COUNT];
     private static int depth, width, height, depthFormat;
+    private static int validatedReadFbo, validatedWidth, validatedHeight, validatedFormat;
     private static int blurProgram, compositeProgram, fullscreenVao;
     private static int blurSourceLoc = -1, blurDirectionLoc = -1;
     private static int compGlowNearLoc = -1, compGlowMidLoc = -1, compGlowWideLoc = -1;
@@ -56,14 +57,28 @@ public final class SkinGlowPass {
                 initialize();
                 allocate(requestedWidth, requestedHeight, attachment.format());
                 GL46C.glDisable(GL46C.GL_SCISSOR_TEST);
-                GL46C.glBindFramebuffer(GL46C.GL_READ_FRAMEBUFFER, state.drawFbo);
-                GL46C.glBindFramebuffer(GL46C.GL_DRAW_FRAMEBUFFER, framebuffers[0]);
                 int[] viewport = state.viewport;
-                if (!DepthAttachment.blit(viewport[0], viewport[1], viewport[0] + width,
-                        viewport[1] + height, 0, 0, width, height)) return;
+                boolean reusedStyleDepth = StyleDepthPass.blitCapturedDepthTo(framebuffers[0], width, height, depthFormat);
+                if (!reusedStyleDepth) {
+                    GL46C.glBindFramebuffer(GL46C.GL_READ_FRAMEBUFFER, state.drawFbo);
+                    GL46C.glBindFramebuffer(GL46C.GL_DRAW_FRAMEBUFFER, framebuffers[0]);
+                    if (validatedReadFbo == state.drawFbo && validatedWidth == width
+                            && validatedHeight == height && validatedFormat == depthFormat) {
+                        DepthAttachment.blitUnchecked(viewport[0], viewport[1], viewport[0] + width,
+                                viewport[1] + height, 0, 0, width, height);
+                    } else {
+                        if (!DepthAttachment.blit(viewport[0], viewport[1], viewport[0] + width,
+                                viewport[1] + height, 0, 0, width, height)) return;
+                        validatedReadFbo = state.drawFbo;
+                        validatedWidth = width;
+                        validatedHeight = height;
+                        validatedFormat = depthFormat;
+                    }
+                }
 
                 boolean framebufferSrgb = GL46C.glIsEnabled(GL46C.GL_FRAMEBUFFER_SRGB);
                 int drawFboReadBuffer = GL46C.glGetInteger(GL46C.GL_READ_BUFFER);
+                GL46C.glBindFramebuffer(GL46C.GL_READ_FRAMEBUFFER, state.drawFbo);
                 GL46C.glBindFramebuffer(GL46C.GL_DRAW_FRAMEBUFFER, framebuffers[7]);
                 GL46C.glColorMaski(0, true, true, true, true);
                 GL46C.glDisable(GL46C.GL_FRAMEBUFFER_SRGB);
@@ -85,10 +100,12 @@ public final class SkinGlowPass {
                 GL46C.glDisablei(GL46C.GL_BLEND, 0);
                 GL46C.glEnable(GL46C.GL_DEPTH_TEST);
                 GL46C.glDepthFunc(GL46C.GL_LEQUAL);
-                GL46C.glDepthMask(true);
-                GL46C.glColorMaski(0, false, false, false, false);
-                shader.setSkinGlowCapture(1);
-                depthDraw.run();
+                if (!reusedStyleDepth) {
+                    GL46C.glDepthMask(true);
+                    GL46C.glColorMaski(0, false, false, false, false);
+                    shader.setSkinGlowCapture(1);
+                    depthDraw.run();
+                }
                 GL46C.glDepthMask(false);
                 GL46C.glColorMaski(0, true, true, true, true);
                 shader.setSkinGlowCapture(2);
@@ -267,6 +284,7 @@ public final class SkinGlowPass {
         if (depth != 0) GL46C.glDeleteTextures(depth);
         depth = 0;
         width = height = depthFormat = 0;
+        validatedReadFbo = validatedWidth = validatedHeight = validatedFormat = 0;
     }
 
     public static void release() {

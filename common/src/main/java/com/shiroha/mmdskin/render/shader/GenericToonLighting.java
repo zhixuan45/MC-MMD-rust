@@ -9,15 +9,33 @@ import java.util.Map;
 /** 原包照明不可用时读取可选的标准 Iris 输入，不读取未知阴影/材质纹理。 */
 final class GenericToonLighting {
     private record Input(int program, int direction, int sun, int moon, int angle, int view, int fog, int rain) {}
+    private record TargetLocations(int enabled, int direction, int hasDirection, int skyTint, int weather) {}
     private final Map<Object, Input> inputs = new IdentityHashMap<>();
+    private final Map<Integer, TargetLocations> targets = new java.util.HashMap<>();
     private int enabled, direction, hasDirection, skyTint, weather;
 
     void select(int program) {
-        enabled = GL46C.glGetUniformLocation(program, "ToonGenericEnvironment");
-        direction = GL46C.glGetUniformLocation(program, "ToonEnvironmentDirection");
-        hasDirection = GL46C.glGetUniformLocation(program, "ToonHasEnvironmentDirection");
-        skyTint = GL46C.glGetUniformLocation(program, "ToonEnvironmentSkyTint");
-        weather = GL46C.glGetUniformLocation(program, "ToonEnvironmentWeather");
+        TargetLocations loc = targets.computeIfAbsent(program, p -> new TargetLocations(
+                GL46C.glGetUniformLocation(p, "ToonGenericEnvironment"),
+                GL46C.glGetUniformLocation(p, "ToonEnvironmentDirection"),
+                GL46C.glGetUniformLocation(p, "ToonHasEnvironmentDirection"),
+                GL46C.glGetUniformLocation(p, "ToonEnvironmentSkyTint"),
+                GL46C.glGetUniformLocation(p, "ToonEnvironmentWeather")));
+        enabled = loc.enabled;
+        direction = loc.direction;
+        hasDirection = loc.hasDirection;
+        skyTint = loc.skyTint;
+        weather = loc.weather;
+    }
+
+    void forget(int program) {
+        targets.remove(program);
+    }
+
+    void clear() {
+        targets.clear();
+        inputs.clear();
+        enabled = direction = hasDirection = skyTint = weather = -1;
     }
 
     void upload(int source, Object identity) {

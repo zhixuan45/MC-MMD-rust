@@ -37,6 +37,7 @@ public final class SkinLightingGlProbe {
             setup();
             check(shader.init(), "production shader compiled");
             configure(shader);
+            styleDepthState(shader);
             shadow(shader);
             slopedGlow(shader);
             facingAttenuation(shader);
@@ -106,6 +107,19 @@ public final class SkinLightingGlProbe {
         shader.setBaseBrightness(.55f);
         GL46C.glUniform4f(GL46C.glGetUniformLocation(shader.getMainProgram(), "MaterialColor"), 1,1,1,1);
         GL46C.glUniform1f(GL46C.glGetUniformLocation(shader.getMainProgram(), "MaterialSpecularPower"), 96);
+    }
+
+    private static void styleDepthState(ToonShaderCpu shader) {
+        GL46C.glReadBuffer(GL46C.GL_COLOR_ATTACHMENT1);
+        GL46C.glColorMaski(1, true, false, true, false);
+        var captured = com.shiroha.mmdskin.render.outline.StyleDepthPass.capture(shader, SkinLightingGlProbe::draw);
+        check(captured.valid(), "style depth capture");
+        check(GL46C.glGetInteger(GL46C.GL_READ_BUFFER) == GL46C.GL_COLOR_ATTACHMENT1, "host read buffer");
+        var mask = BufferUtils.createByteBuffer(4);
+        GL46C.glGetBooleani_v(GL46C.GL_COLOR_WRITEMASK, 1, mask);
+        check(mask.get(0) != 0 && mask.get(1) == 0 && mask.get(2) != 0 && mask.get(3) == 0, "host indexed write mask");
+        GL46C.glColorMaski(1, true, true, true, true);
+        GL46C.glReadBuffer(GL46C.GL_COLOR_ATTACHMENT0);
     }
 
     private static void shadow(ToonShaderCpu shader) {

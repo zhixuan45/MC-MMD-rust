@@ -229,7 +229,10 @@ public final class TranslucentDrawOrder implements AutoCloseable {
             boolean skin = skinLocation >= 0 && GL46C.glGetUniformf(program, skinLocation) > 0;
             boolean splitPixels = GL46C.glGetUniformLocation(program, "AlphaPass") >= 0;
             boolean sphere = GL46C.glGetUniformLocation(program, "SphereMode") >= 0;
-            boolean effects = GL46C.glGetUniformLocation(program, "FxSelection") >= 0;
+            // Style-only and Ray-only variants can optimize away the color filter selector.
+            boolean effects = GL46C.glGetUniformLocation(program, "FxSelection") >= 0
+                    || GL46C.glGetUniformLocation(program, "FxStyleEnabled") >= 0
+                    || GL46C.glGetUniformLocation(program, "FxMaterialEnabled") >= 0;
             // Pack entity shaders may deform vertices or derive alpha beyond the diffuse atlas.
             // Own Toon programs have the known MaterialColor/texture-alpha formula.
             packEntity =

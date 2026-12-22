@@ -71,7 +71,16 @@ public record FxEffect(String id, String name, Path root, Kind kind,
                 float eyeAlwaysLit,
                 float[] stockingDarkTint,
                 float[] stockingSheerTint,
-                float stockingPower
+                float stockingPower,
+                float[] outlineTint,
+                float[] bangsShadowTint,
+                float bangsShadowOffsetPx,
+                float throughHairAlpha,
+                float stockingBaseOpacity,
+                float stockingEdgeBias,
+                float stockingAnisoIntensity,
+                float stockingAnisoPower,
+                String outlineMode
         ) {
             public MaterialProfile(
                     String category, Integer toonSteps, Float transitionSoftness, float[] shadowTint,
@@ -83,7 +92,48 @@ public record FxEffect(String id, String name, Path root, Kind kind,
                         faceSphereNormalBlend, specularModel, angelRingIntensity, angelRingWidth, angelRingColor,
                         bangsShadow, emissiveBoost, skinSssIntensity, rimIntensityScale, outlineWidthScale,
                         metallicBoost, rampRow, 0.0f, null, 1.0f, 0.0f, 0.15f, false, 0.0f,
-                        new float[]{0.22f, 0.18f, 0.26f}, new float[]{0.95f, 0.84f, 0.80f}, 2.4f);
+                        new float[]{0.22f, 0.18f, 0.26f}, new float[]{0.95f, 0.84f, 0.80f}, 2.4f,
+                        null, new float[]{0.86f, 0.72f, 0.72f}, 5.0f, 0.0f, 0.42f, 0.62f, 0.0f, 18.0f, "auto");
+            }
+
+            public MaterialProfile(
+                    String category, Integer toonSteps, Float transitionSoftness, float[] shadowTint,
+                    boolean useSdf, String sdfTexture, float sdfSoftness, float faceSphereNormalBlend,
+                    String specularModel, float angelRingIntensity, float angelRingWidth, float[] angelRingColor,
+                    boolean bangsShadow, float emissiveBoost, float skinSssIntensity,
+                    float rimIntensityScale, float outlineWidthScale, float metallicBoost, Float rampRow,
+                    float softBandWeight, Float roughnessOverride, float rimShadowScale,
+                    float specularStepThreshold, float specularStepRoughness, boolean hairViewFlowSpecular,
+                    float eyeAlwaysLit, float[] stockingDarkTint, float[] stockingSheerTint, float stockingPower) {
+                this(category, toonSteps, transitionSoftness, shadowTint, useSdf, sdfTexture, sdfSoftness,
+                        faceSphereNormalBlend, specularModel, angelRingIntensity, angelRingWidth, angelRingColor,
+                        bangsShadow, emissiveBoost, skinSssIntensity, rimIntensityScale, outlineWidthScale,
+                        metallicBoost, rampRow, softBandWeight, roughnessOverride, rimShadowScale,
+                        specularStepThreshold, specularStepRoughness, hairViewFlowSpecular, eyeAlwaysLit,
+                        stockingDarkTint, stockingSheerTint, stockingPower,
+                        null, new float[]{0.86f, 0.72f, 0.72f}, 5.0f, 0.0f, 0.42f, 0.62f, 0.0f, 18.0f, "auto");
+            }
+
+            public MaterialProfile(
+                    String category, Integer toonSteps, Float transitionSoftness, float[] shadowTint,
+                    boolean useSdf, String sdfTexture, float sdfSoftness, float faceSphereNormalBlend,
+                    String specularModel, float angelRingIntensity, float angelRingWidth, float[] angelRingColor,
+                    boolean bangsShadow, float emissiveBoost, float skinSssIntensity,
+                    float rimIntensityScale, float outlineWidthScale, float metallicBoost, Float rampRow,
+                    float softBandWeight, Float roughnessOverride, float rimShadowScale,
+                    float specularStepThreshold, float specularStepRoughness, boolean hairViewFlowSpecular,
+                    float eyeAlwaysLit, float[] stockingDarkTint, float[] stockingSheerTint, float stockingPower,
+                    float[] outlineTint, float[] bangsShadowTint, float bangsShadowOffsetPx,
+                    float throughHairAlpha, float stockingBaseOpacity, float stockingEdgeBias,
+                    float stockingAnisoIntensity, float stockingAnisoPower) {
+                this(category, toonSteps, transitionSoftness, shadowTint, useSdf, sdfTexture, sdfSoftness,
+                        faceSphereNormalBlend, specularModel, angelRingIntensity, angelRingWidth, angelRingColor,
+                        bangsShadow, emissiveBoost, skinSssIntensity, rimIntensityScale, outlineWidthScale,
+                        metallicBoost, rampRow, softBandWeight, roughnessOverride, rimShadowScale,
+                        specularStepThreshold, specularStepRoughness, hairViewFlowSpecular, eyeAlwaysLit,
+                        stockingDarkTint, stockingSheerTint, stockingPower,
+                        outlineTint, bangsShadowTint, bangsShadowOffsetPx, throughHairAlpha,
+                        stockingBaseOpacity, stockingEdgeBias, stockingAnisoIntensity, stockingAnisoPower, "auto");
             }
 
             public MaterialProfile {
@@ -93,12 +143,17 @@ public record FxEffect(String id, String name, Path root, Kind kind,
                 angelRingColor = copyVec3(angelRingColor, new float[]{1.0f, 0.98f, 0.96f});
                 stockingDarkTint = copyVec3(stockingDarkTint, new float[]{0.22f, 0.18f, 0.26f});
                 stockingSheerTint = copyVec3(stockingSheerTint, new float[]{0.95f, 0.84f, 0.80f});
+                outlineTint = outlineTint == null ? null : copyVec3(outlineTint, new float[]{0.12f, 0.10f, 0.14f});
+                bangsShadowTint = copyVec3(bangsShadowTint, new float[]{0.86f, 0.72f, 0.72f});
+                outlineMode = outlineMode == null || outlineMode.isBlank() ? "auto" : outlineMode.toLowerCase(Locale.ROOT);
             }
 
             @Override public float[] shadowTint() { return shadowTint == null ? null : shadowTint.clone(); }
             @Override public float[] angelRingColor() { return angelRingColor.clone(); }
             @Override public float[] stockingDarkTint() { return stockingDarkTint.clone(); }
             @Override public float[] stockingSheerTint() { return stockingSheerTint.clone(); }
+            @Override public float[] outlineTint() { return outlineTint == null ? null : outlineTint.clone(); }
+            @Override public float[] bangsShadowTint() { return bangsShadowTint.clone(); }
 
             public static MaterialProfile defaults(String category) {
                 return new MaterialProfile(category, null, null, null, false, null, 0.05f,
@@ -175,7 +230,16 @@ public record FxEffect(String id, String name, Path root, Kind kind,
                 float eyeAlwaysLit,
                 float[] stockingDarkTint,
                 float[] stockingSheerTint,
-                float stockingPower
+                float stockingPower,
+                float[] bangsShadowTint,
+                float bangsShadowOffsetPx,
+                float throughHairAlpha,
+                float stockingBaseOpacity,
+                float stockingEdgeBias,
+                float stockingAnisoIntensity,
+                float stockingAnisoPower,
+                String outlineMode,
+                float stockingWhiteHint
         ) {
             public ResolvedMaterial(
                     String category, int toonSteps, float transitionSoftness, float[] shadowTint,
@@ -244,7 +308,73 @@ public record FxEffect(String id, String name, Path root, Kind kind,
                         rimShadowIntensity, rimShadowPower, rimShadowColor,
                         softBandWeight, roughnessOverride, specularStepThreshold,
                         specularStepRoughness, hairViewFlowSpecular, eyeAlwaysLit,
-                        stockingDarkTint, stockingSheerTint, stockingPower);
+                        stockingDarkTint, stockingSheerTint, stockingPower,
+                        new float[]{0.86f, 0.72f, 0.72f}, 5.0f, 0.0f, 0.42f, 0.62f, 0.0f, 18.0f, "auto", 0.0f);
+            }
+
+            public ResolvedMaterial(
+                    String category, int toonSteps, float transitionSoftness, float[] shadowTint,
+                    float shadowSaturationBoost, String rimMode, float rimPower, float rimIntensity,
+                    float[] rimColor, float rimLitMask, boolean outlineEnabled, float outlineWidthPx,
+                    float outlineAlbedoMix, float[] outlineTint, float outlineHueShift, String toneMapOp,
+                    float exposure, float vibrance, float faceSphereNormalBlend, boolean useSdf,
+                    float sdfSoftness, String hairSpecularModel, float angelRingIntensity,
+                    float angelRingWidth, float[] angelRingColor, float emissiveBoost,
+                    float skinSssIntensity, float metallicBoost, String rampTexture,
+                    float rampRow, String sdfTexture, boolean bangsShadow,
+                    float[] shadowWarmTint, float rampCoolWarmMix, float rimDepthFresnelSoftness,
+                    float rimShadowIntensity, float rimShadowPower, float[] rimShadowColor,
+                    float softBandWeight, Float roughnessOverride, float specularStepThreshold,
+                    float specularStepRoughness, boolean hairViewFlowSpecular, float eyeAlwaysLit,
+                    float[] stockingDarkTint, float[] stockingSheerTint, float stockingPower) {
+                this(category, toonSteps, transitionSoftness, shadowTint, shadowSaturationBoost,
+                        rimMode, rimPower, rimIntensity, rimColor, rimLitMask, outlineEnabled,
+                        outlineWidthPx, outlineAlbedoMix, outlineTint, outlineHueShift, toneMapOp,
+                        exposure, vibrance, faceSphereNormalBlend, useSdf, sdfSoftness,
+                        hairSpecularModel, angelRingIntensity, angelRingWidth, angelRingColor,
+                        emissiveBoost, skinSssIntensity, metallicBoost, rampTexture, rampRow,
+                        sdfTexture, bangsShadow,
+                        shadowWarmTint, rampCoolWarmMix, rimDepthFresnelSoftness,
+                        rimShadowIntensity, rimShadowPower, rimShadowColor,
+                        softBandWeight, roughnessOverride, specularStepThreshold,
+                        specularStepRoughness, hairViewFlowSpecular, eyeAlwaysLit,
+                        stockingDarkTint, stockingSheerTint, stockingPower,
+                        new float[]{0.86f, 0.72f, 0.72f}, 5.0f, 0.0f, 0.42f, 0.62f, 0.0f, 18.0f, "auto", 0.0f);
+            }
+
+            public ResolvedMaterial(
+                    String category, int toonSteps, float transitionSoftness, float[] shadowTint,
+                    float shadowSaturationBoost, String rimMode, float rimPower, float rimIntensity,
+                    float[] rimColor, float rimLitMask, boolean outlineEnabled, float outlineWidthPx,
+                    float outlineAlbedoMix, float[] outlineTint, float outlineHueShift, String toneMapOp,
+                    float exposure, float vibrance, float faceSphereNormalBlend, boolean useSdf,
+                    float sdfSoftness, String hairSpecularModel, float angelRingIntensity,
+                    float angelRingWidth, float[] angelRingColor, float emissiveBoost,
+                    float skinSssIntensity, float metallicBoost, String rampTexture,
+                    float rampRow, String sdfTexture, boolean bangsShadow,
+                    float[] shadowWarmTint, float rampCoolWarmMix, float rimDepthFresnelSoftness,
+                    float rimShadowIntensity, float rimShadowPower, float[] rimShadowColor,
+                    float softBandWeight, Float roughnessOverride, float specularStepThreshold,
+                    float specularStepRoughness, boolean hairViewFlowSpecular, float eyeAlwaysLit,
+                    float[] stockingDarkTint, float[] stockingSheerTint, float stockingPower,
+                    float[] bangsShadowTint, float bangsShadowOffsetPx, float throughHairAlpha,
+                    float stockingBaseOpacity, float stockingEdgeBias, float stockingAnisoIntensity,
+                    float stockingAnisoPower) {
+                this(category, toonSteps, transitionSoftness, shadowTint, shadowSaturationBoost,
+                        rimMode, rimPower, rimIntensity, rimColor, rimLitMask, outlineEnabled,
+                        outlineWidthPx, outlineAlbedoMix, outlineTint, outlineHueShift, toneMapOp,
+                        exposure, vibrance, faceSphereNormalBlend, useSdf, sdfSoftness,
+                        hairSpecularModel, angelRingIntensity, angelRingWidth, angelRingColor,
+                        emissiveBoost, skinSssIntensity, metallicBoost, rampTexture, rampRow,
+                        sdfTexture, bangsShadow,
+                        shadowWarmTint, rampCoolWarmMix, rimDepthFresnelSoftness,
+                        rimShadowIntensity, rimShadowPower, rimShadowColor,
+                        softBandWeight, roughnessOverride, specularStepThreshold,
+                        specularStepRoughness, hairViewFlowSpecular, eyeAlwaysLit,
+                        stockingDarkTint, stockingSheerTint, stockingPower,
+                        bangsShadowTint, bangsShadowOffsetPx, throughHairAlpha,
+                        stockingBaseOpacity, stockingEdgeBias, stockingAnisoIntensity, stockingAnisoPower,
+                        "auto", 0.0f);
             }
 
             public ResolvedMaterial {
@@ -256,6 +386,8 @@ public record FxEffect(String id, String name, Path root, Kind kind,
                 rimShadowColor = copyVec3(rimShadowColor, new float[]{0.68f, 0.62f, 0.78f});
                 stockingDarkTint = copyVec3(stockingDarkTint, new float[]{0.22f, 0.18f, 0.26f});
                 stockingSheerTint = copyVec3(stockingSheerTint, new float[]{0.95f, 0.84f, 0.80f});
+                bangsShadowTint = copyVec3(bangsShadowTint, new float[]{0.86f, 0.72f, 0.72f});
+                outlineMode = outlineMode == null || outlineMode.isBlank() ? "auto" : outlineMode.toLowerCase(Locale.ROOT);
             }
 
             @Override public float[] shadowTint() { return shadowTint.clone(); }
@@ -266,6 +398,78 @@ public record FxEffect(String id, String name, Path root, Kind kind,
             @Override public float[] rimShadowColor() { return rimShadowColor.clone(); }
             @Override public float[] stockingDarkTint() { return stockingDarkTint.clone(); }
             @Override public float[] stockingSheerTint() { return stockingSheerTint.clone(); }
+            @Override public float[] bangsShadowTint() { return bangsShadowTint.clone(); }
+
+            float[] shadowTintRaw() { return shadowTint; }
+            float[] rimColorRaw() { return rimColor; }
+            float[] outlineTintRaw() { return outlineTint; }
+            float[] angelRingColorRaw() { return angelRingColor; }
+            float[] shadowWarmTintRaw() { return shadowWarmTint; }
+            float[] rimShadowColorRaw() { return rimShadowColor; }
+            float[] stockingDarkTintRaw() { return stockingDarkTint; }
+            float[] stockingSheerTintRaw() { return stockingSheerTint; }
+            float[] bangsShadowTintRaw() { return bangsShadowTint; }
+
+            public boolean sameStyleValues(ResolvedMaterial other) {
+                if (this == other) return true;
+                if (other == null) return false;
+                return toonSteps == other.toonSteps
+                        && Float.compare(transitionSoftness, other.transitionSoftness) == 0
+                        && Float.compare(shadowSaturationBoost, other.shadowSaturationBoost) == 0
+                        && Float.compare(rimPower, other.rimPower) == 0
+                        && Float.compare(rimIntensity, other.rimIntensity) == 0
+                        && Float.compare(rimLitMask, other.rimLitMask) == 0
+                        && outlineEnabled == other.outlineEnabled
+                        && Float.compare(outlineWidthPx, other.outlineWidthPx) == 0
+                        && Float.compare(outlineAlbedoMix, other.outlineAlbedoMix) == 0
+                        && Float.compare(outlineHueShift, other.outlineHueShift) == 0
+                        && Float.compare(exposure, other.exposure) == 0
+                        && Float.compare(vibrance, other.vibrance) == 0
+                        && Float.compare(faceSphereNormalBlend, other.faceSphereNormalBlend) == 0
+                        && useSdf == other.useSdf
+                        && Float.compare(sdfSoftness, other.sdfSoftness) == 0
+                        && Float.compare(angelRingIntensity, other.angelRingIntensity) == 0
+                        && Float.compare(angelRingWidth, other.angelRingWidth) == 0
+                        && Float.compare(emissiveBoost, other.emissiveBoost) == 0
+                        && Float.compare(skinSssIntensity, other.skinSssIntensity) == 0
+                        && Float.compare(metallicBoost, other.metallicBoost) == 0
+                        && Float.compare(rampRow, other.rampRow) == 0
+                        && bangsShadow == other.bangsShadow
+                        && Float.compare(rampCoolWarmMix, other.rampCoolWarmMix) == 0
+                        && Float.compare(rimDepthFresnelSoftness, other.rimDepthFresnelSoftness) == 0
+                        && Float.compare(rimShadowIntensity, other.rimShadowIntensity) == 0
+                        && Float.compare(rimShadowPower, other.rimShadowPower) == 0
+                        && Float.compare(softBandWeight, other.softBandWeight) == 0
+                        && Float.compare(specularStepThreshold, other.specularStepThreshold) == 0
+                        && Float.compare(specularStepRoughness, other.specularStepRoughness) == 0
+                        && hairViewFlowSpecular == other.hairViewFlowSpecular
+                        && Float.compare(eyeAlwaysLit, other.eyeAlwaysLit) == 0
+                        && Float.compare(stockingPower, other.stockingPower) == 0
+                        && Float.compare(bangsShadowOffsetPx, other.bangsShadowOffsetPx) == 0
+                        && Float.compare(throughHairAlpha, other.throughHairAlpha) == 0
+                        && Float.compare(stockingBaseOpacity, other.stockingBaseOpacity) == 0
+                        && Float.compare(stockingEdgeBias, other.stockingEdgeBias) == 0
+                        && Float.compare(stockingAnisoIntensity, other.stockingAnisoIntensity) == 0
+                        && Float.compare(stockingAnisoPower, other.stockingAnisoPower) == 0
+                        && Float.compare(stockingWhiteHint, other.stockingWhiteHint) == 0
+                        && java.util.Objects.equals(category, other.category)
+                        && java.util.Objects.equals(rimMode, other.rimMode)
+                        && java.util.Objects.equals(toneMapOp, other.toneMapOp)
+                        && java.util.Objects.equals(hairSpecularModel, other.hairSpecularModel)
+                        && java.util.Objects.equals(rampTexture, other.rampTexture)
+                        && java.util.Objects.equals(sdfTexture, other.sdfTexture)
+                        && java.util.Objects.equals(roughnessOverride, other.roughnessOverride)
+                        && java.util.Objects.equals(outlineMode, other.outlineMode)
+                        && java.util.Arrays.equals(shadowTint, other.shadowTint)
+                        && java.util.Arrays.equals(rimColor, other.rimColor)
+                        && java.util.Arrays.equals(outlineTint, other.outlineTint)
+                        && java.util.Arrays.equals(angelRingColor, other.angelRingColor)
+                        && java.util.Arrays.equals(shadowWarmTint, other.shadowWarmTint)
+                        && java.util.Arrays.equals(rimShadowColor, other.rimShadowColor)
+                        && java.util.Arrays.equals(stockingDarkTint, other.stockingDarkTint)
+                        && java.util.Arrays.equals(stockingSheerTint, other.stockingSheerTint)
+                        && java.util.Arrays.equals(bangsShadowTint, other.bangsShadowTint);
+            }
 
             public int categoryCode() {
                 return switch (category) {
@@ -277,6 +481,19 @@ public record FxEffect(String id, String name, Path root, Kind kind,
                     case "metal" -> 6;
                     case "transparent" -> 7;
                     case "stocking" -> 8;
+                    case "neon" -> 9;
+                    default -> 0;
+                };
+            }
+
+            public int outlineModeCode() {
+                return switch (outlineMode) {
+                    case "warm_skin" -> 1;
+                    case "cool_slate" -> 2;
+                    case "dark_indigo" -> 3;
+                    case "albedo_match" -> 4;
+                    case "custom" -> 5;
+                    case "off" -> 6;
                     default -> 0;
                 };
             }
@@ -288,6 +505,7 @@ public record FxEffect(String id, String name, Path root, Kind kind,
         private final String version;
         private final String channelPacking;
         private final String presetFamily;
+        private final int lightingModelCode;
         private final int toonSteps;
         private final float transitionSoftness;
         private final float[] shadowTint;
@@ -313,6 +531,7 @@ public record FxEffect(String id, String name, Path root, Kind kind,
         private final float vibrance;
         private final float bloomThreshold;
         private final float bloomIntensity;
+        private final float skinGlow;
         private final float faceSphereNormalBlend;
         private final boolean useSdf;
         private final float sdfSoftness;
@@ -367,12 +586,12 @@ public record FxEffect(String id, String name, Path root, Kind kind,
                 Map<String, MaterialProfile> profiles,
                 List<BindingRule> bindings
         ) {
-            this(schemaVersion, packId, author, version, channelPacking, presetFamily, toonSteps, transitionSoftness,
+            this(schemaVersion, packId, author, version, channelPacking, presetFamily, "classic", toonSteps, transitionSoftness,
                     shadowTint, new float[]{0.90f, 0.80f, 0.84f}, 0.0f, shadowSaturationBoost,
                     0.0f, 0.0f, 2.6f, new float[]{0.68f, 0.62f, 0.78f},
                     rimMode, rimPower, rimIntensity, rimColor, rimLitMask,
                     outlineEnabled, outlineWidthPx, outlineAlbedoMix, outlineTint, outlineHueShift,
-                    toneMapOp, exposure, vibrance, bloomThreshold, bloomIntensity,
+                    toneMapOp, exposure, vibrance, bloomThreshold, bloomIntensity, 0.0f,
                     faceSphereNormalBlend, useSdf, sdfSoftness, hairSpecularModel, angelRingIntensity,
                     angelRingWidth, angelRingColor, emissiveBoost, skinSssIntensity,
                     rampTexture, sdfTexture, profiles, bindings);
@@ -385,6 +604,7 @@ public record FxEffect(String id, String name, Path root, Kind kind,
                 String version,
                 String channelPacking,
                 String presetFamily,
+                String lightingModel,
                 int toonSteps,
                 float transitionSoftness,
                 float[] shadowTint,
@@ -410,6 +630,7 @@ public record FxEffect(String id, String name, Path root, Kind kind,
                 float vibrance,
                 float bloomThreshold,
                 float bloomIntensity,
+                float skinGlow,
                 float faceSphereNormalBlend,
                 boolean useSdf,
                 float sdfSoftness,
@@ -430,6 +651,13 @@ public record FxEffect(String id, String name, Path root, Kind kind,
             this.version = version == null ? "1.0.0" : version;
             this.channelPacking = channelPacking == null ? "standard_pmx" : channelPacking;
             this.presetFamily = presetFamily == null ? "custom" : presetFamily;
+            // Family names are metadata. Only an explicit lighting_model changes the shader.
+            this.lightingModelCode = switch (lightingModel) {
+                case "genshin_ramp" -> 1;
+                case "hsr_ramp" -> 2;
+                case "zzz_studio" -> 3;
+                default -> 0;
+            };
             this.toonSteps = Math.max(2, Math.min(5, toonSteps));
             this.transitionSoftness = clamp(transitionSoftness, 0.01f, 1.0f);
             this.shadowTint = copyVec3(shadowTint, new float[]{0.80f, 0.78f, 0.88f});
@@ -455,6 +683,7 @@ public record FxEffect(String id, String name, Path root, Kind kind,
             this.vibrance = clamp(vibrance, 0.0f, 3.0f);
             this.bloomThreshold = bloomThreshold;
             this.bloomIntensity = bloomIntensity;
+            this.skinGlow = clamp(skinGlow, 0.0f, 1.0f);
             this.faceSphereNormalBlend = clamp(faceSphereNormalBlend, 0.0f, 1.0f);
             this.useSdf = useSdf;
             this.sdfSoftness = clamp(sdfSoftness, 0.005f, 0.5f);
@@ -476,6 +705,7 @@ public record FxEffect(String id, String name, Path root, Kind kind,
         public String version() { return version; }
         public String channelPacking() { return channelPacking; }
         public String presetFamily() { return presetFamily; }
+        public int lightingModelCode() { return lightingModelCode; }
         public int toonSteps() { return toonSteps; }
         public float transitionSoftness() { return transitionSoftness; }
         public float[] shadowTint() { return shadowTint.clone(); }
@@ -501,6 +731,7 @@ public record FxEffect(String id, String name, Path root, Kind kind,
         public float vibrance() { return vibrance; }
         public float bloomThreshold() { return bloomThreshold; }
         public float bloomIntensity() { return bloomIntensity; }
+        public float skinGlow() { return skinGlow; }
         public float faceSphereNormalBlend() { return faceSphereNormalBlend; }
         public boolean useSdf() { return useSdf; }
         public float sdfSoftness() { return sdfSoftness; }
@@ -525,16 +756,35 @@ public record FxEffect(String id, String name, Path root, Kind kind,
             return List.copyOf(list);
         }
 
-        /** 三级材质语义解析：1) 显式 bindings -> 2) 部位分类映射 profiles -> 3) 默认值。 */
+        /** 三级材质语义解析：0) 单模型覆盖 -> 1) 显式 bindings -> 2) 部位分类映射 profiles -> 3) 默认值。 */
         public ResolvedMaterial resolveMaterial(int materialIndex, String materialName) {
+            return resolveMaterial(materialIndex, materialName, null);
+        }
+
+        public ResolvedMaterial resolveMaterial(int materialIndex, String materialName,
+                                                com.shiroha.mmdskin.config.ModelConfigData modelConfig) {
             MaterialProfile profile = null;
             String detectedCategory = classifyCategory(materialName);
-            for (BindingRule rule : bindings) {
-                if (rule.matches(materialIndex, materialName)) {
-                    MaterialProfile matched = profiles.get(rule.profile());
-                    if (matched != null) {
-                        profile = matched;
-                        break;
+            String overrideCat = null;
+            if (modelConfig != null && modelConfig.materialCategoryOverrides != null && !modelConfig.materialCategoryOverrides.isEmpty()) {
+                overrideCat = modelConfig.materialCategoryOverrides.get(Integer.toString(materialIndex));
+                if (overrideCat == null && materialName != null) {
+                    overrideCat = modelConfig.materialCategoryOverrides.get(materialName.trim().toLowerCase(Locale.ROOT));
+                }
+            }
+            if (overrideCat != null && !overrideCat.isBlank()) {
+                String catKey = overrideCat.trim().toLowerCase(Locale.ROOT);
+                MaterialProfile byOverride = profiles.get(catKey);
+                profile = byOverride != null ? byOverride : MaterialProfile.defaults(catKey);
+            }
+            if (profile == null) {
+                for (BindingRule rule : bindings) {
+                    if (rule.matches(materialIndex, materialName)) {
+                        MaterialProfile matched = profiles.get(rule.profile());
+                        if (matched != null) {
+                            profile = matched;
+                            break;
+                        }
                     }
                 }
             }
@@ -548,6 +798,112 @@ public record FxEffect(String id, String name, Path root, Kind kind,
             }
 
             String cat = profile.category();
+            boolean resolvedOutlineEnabled = outlineEnabled;
+            float resolvedOutlineWidthPx = clamp(outlineWidthPx * profile.outlineWidthScale(), 0.0f, 8.0f);
+            String resolvedOutlineMode = profile.outlineMode();
+            boolean resolvedBangsShadow = profile.bangsShadow();
+            float resolvedBangsShadowOffsetPx = clamp(profile.bangsShadowOffsetPx(), 0.0f, 24.0f);
+            float resolvedEmissiveBoost = clamp(profile.emissiveBoost(), 0.0f, 2.0f);
+            float resolvedEyeAlwaysLit = clamp(profile.eyeAlwaysLit(), 0.0f, 1.0f);
+            float[] resolvedStockingDark = profile.stockingDarkTint();
+            float[] resolvedStockingSheer = profile.stockingSheerTint();
+            float resolvedStockingPower = clamp(profile.stockingPower(), 0.5f, 8.0f);
+            float resolvedStockingBaseOpacity = clamp(profile.stockingBaseOpacity(), 0.0f, 1.0f);
+            float resolvedStockingEdgeBias = clamp(profile.stockingEdgeBias(), 0.0f, 1.5f);
+            float resolvedStockingAnisoIntensity = clamp(profile.stockingAnisoIntensity(), 0.0f, 1.5f);
+            float resolvedStockingAnisoPower = clamp(profile.stockingAnisoPower(), 4.0f, 64.0f);
+            float resolvedStockingWhiteHint = 0.0f;
+
+            boolean excludedThroughHair = isExcludedThroughHairLabel(materialName);
+            float rawThroughHair = excludedThroughHair ? 0.0f : profile.throughHairAlpha();
+            if (!excludedThroughHair && rawThroughHair <= 0.0f && isThroughHairLabel(materialName)) {
+                MaterialProfile eyeProfile = profiles.get("eye");
+                if (eyeProfile != null) rawThroughHair = eyeProfile.throughHairAlpha();
+            }
+
+            if (modelConfig != null) {
+                if ("stocking".equals(cat)) {
+                    switch (modelConfig.stockingPreset == null ? "auto" : modelConfig.stockingPreset) {
+                        case "sheer_black_20d" -> {
+                            resolvedStockingBaseOpacity = 0.25f;
+                            resolvedStockingEdgeBias = 0.80f;
+                            resolvedStockingPower = 2.5f;
+                            resolvedStockingAnisoIntensity = 0.32f;
+                            resolvedStockingDark = new float[]{0.62f, 0.56f, 0.68f};
+                            resolvedStockingSheer = new float[]{1.06f, 0.94f, 0.92f};
+                            resolvedStockingWhiteHint = -1.0f;
+                        }
+                        case "medium_black_40d" -> {
+                            resolvedStockingBaseOpacity = 0.48f;
+                            resolvedStockingEdgeBias = 0.64f;
+                            resolvedStockingPower = 2.1f;
+                            resolvedStockingAnisoIntensity = 0.24f;
+                            resolvedStockingDark = new float[]{0.68f, 0.63f, 0.74f};
+                            resolvedStockingSheer = new float[]{1.03f, 0.96f, 0.95f};
+                            resolvedStockingWhiteHint = -1.0f;
+                        }
+                        case "opaque_80d" -> {
+                            resolvedStockingBaseOpacity = 0.76f;
+                            resolvedStockingEdgeBias = 0.40f;
+                            resolvedStockingPower = 1.7f;
+                            resolvedStockingAnisoIntensity = 0.14f;
+                            resolvedStockingDark = new float[]{0.74f, 0.70f, 0.78f};
+                            resolvedStockingSheer = new float[]{1.00f, 0.98f, 0.98f};
+                            resolvedStockingWhiteHint = -1.0f;
+                        }
+                        case "sheer_white" -> {
+                            resolvedStockingBaseOpacity = 0.35f;
+                            resolvedStockingEdgeBias = 0.68f;
+                            resolvedStockingPower = 2.3f;
+                            resolvedStockingAnisoIntensity = 0.22f;
+                            resolvedStockingDark = new float[]{0.85f, 0.87f, 0.93f};
+                            resolvedStockingSheer = new float[]{1.02f, 0.94f, 0.92f};
+                            resolvedStockingWhiteHint = 1.0f;
+                        }
+                        case "off" -> {
+                            cat = "cloth";
+                            resolvedStockingBaseOpacity = 0.0f;
+                            resolvedStockingEdgeBias = 0.0f;
+                            resolvedStockingAnisoIntensity = 0.0f;
+                            resolvedStockingWhiteHint = 0.0f;
+                        }
+                        default -> { }
+                    }
+                }
+                if ("hair".equals(cat) && modelConfig.hairOutlineMode != null && !"auto".equals(modelConfig.hairOutlineMode)) {
+                    resolvedOutlineMode = modelConfig.hairOutlineMode;
+                    if ("off".equals(resolvedOutlineMode)) {
+                        resolvedOutlineEnabled = false;
+                    }
+                }
+                if ("face".equals(cat)) {
+                    float scale = clamp(modelConfig.faceOutlineScale, 0.0f, 2.0f);
+                    resolvedOutlineWidthPx = clamp(resolvedOutlineWidthPx * scale, 0.0f, 8.0f);
+                    if (scale <= 0.0f) resolvedOutlineEnabled = false;
+                    if ("on".equals(modelConfig.bangsShadowMode)) resolvedBangsShadow = true;
+                    else if ("off".equals(modelConfig.bangsShadowMode)) resolvedBangsShadow = false;
+                    resolvedBangsShadowOffsetPx = clamp(resolvedBangsShadowOffsetPx * clamp(modelConfig.bangsShadowOffsetScale, 0.25f, 2.5f), 0.0f, 24.0f);
+                }
+                boolean throughHairEligible = !excludedThroughHair && ("eye".equals(cat) || isThroughHairLabel(materialName));
+                if (throughHairEligible) {
+                    if ("off".equals(modelConfig.throughHairMode)) {
+                        rawThroughHair = 0.0f;
+                    } else if (modelConfig.throughHairAlphaOverride >= 0.0f) {
+                        rawThroughHair = clamp(modelConfig.throughHairAlphaOverride, 0.0f, 0.75f);
+                    } else if ("on".equals(modelConfig.throughHairMode)) {
+                        rawThroughHair = Math.max(rawThroughHair, 0.45f);
+                    }
+                }
+                if ("eye".equals(cat)) {
+                    float eyeScale = clamp(modelConfig.eyeLitScale, 0.0f, 1.5f);
+                    resolvedEyeAlwaysLit = clamp(resolvedEyeAlwaysLit * eyeScale, 0.0f, 1.0f);
+                    resolvedEmissiveBoost = clamp(resolvedEmissiveBoost * eyeScale, 0.0f, 2.0f);
+                }
+            }
+            if ("off".equals(resolvedOutlineMode)) {
+                resolvedOutlineEnabled = false;
+            }
+
             float defaultRow = switch (cat) {
                 case "face" -> 0.12f;
                 case "skin" -> 0.25f;
@@ -560,6 +916,7 @@ public record FxEffect(String id, String name, Path root, Kind kind,
             int steps = Math.max(2, Math.min(5, profile.toonSteps() != null ? profile.toonSteps() : toonSteps));
             float softness = clamp(profile.transitionSoftness() != null ? profile.transitionSoftness() : transitionSoftness, 0.01f, 1.0f);
             float[] tint = profile.shadowTint() != null ? profile.shadowTint() : shadowTint;
+            float[] resolvedOutlineTint = profile.outlineTint() != null ? profile.outlineTint() : outlineTint;
             String activeSdfTex = profile.useSdf() ? (profile.sdfTexture() != null ? profile.sdfTexture() : sdfTexture) : null;
 
             return new ResolvedMaterial(
@@ -573,10 +930,10 @@ public record FxEffect(String id, String name, Path root, Kind kind,
                     clamp(rimIntensity * profile.rimIntensityScale(), 0.0f, 2.0f),
                     rimColor,
                     rimLitMask,
-                    outlineEnabled,
-                    clamp(outlineWidthPx * profile.outlineWidthScale(), 0.0f, 8.0f),
+                    resolvedOutlineEnabled,
+                    resolvedOutlineWidthPx,
                     outlineAlbedoMix,
-                    outlineTint,
+                    resolvedOutlineTint,
                     outlineHueShift,
                     toneMapOp,
                     exposure,
@@ -588,13 +945,13 @@ public record FxEffect(String id, String name, Path root, Kind kind,
                     clamp(profile.angelRingIntensity(), 0.0f, 2.0f),
                     clamp(profile.angelRingWidth(), 0.02f, 0.9f),
                     profile.angelRingColor(),
-                    clamp(profile.emissiveBoost(), 0.0f, 2.0f),
+                    resolvedEmissiveBoost,
                     clamp(profile.skinSssIntensity(), 0.0f, 1.0f),
                     clamp(profile.metallicBoost(), 0.0f, 1.0f),
                     rampTexture,
                     clamp(profile.rampRow() != null ? profile.rampRow() : defaultRow, 0.0f, 1.0f),
                     activeSdfTex,
-                    profile.bangsShadow(),
+                    resolvedBangsShadow,
                     shadowWarmTint,
                     rampCoolWarmMix,
                     rimDepthFresnelSoftness,
@@ -606,10 +963,19 @@ public record FxEffect(String id, String name, Path root, Kind kind,
                     clamp(profile.specularStepThreshold(), 0.0f, 1.0f),
                     clamp(profile.specularStepRoughness(), 0.01f, 0.5f),
                     profile.hairViewFlowSpecular(),
-                    clamp(profile.eyeAlwaysLit(), 0.0f, 1.0f),
-                    profile.stockingDarkTint(),
-                    profile.stockingSheerTint(),
-                    clamp(profile.stockingPower(), 0.5f, 8.0f)
+                    resolvedEyeAlwaysLit,
+                    resolvedStockingDark,
+                    resolvedStockingSheer,
+                    resolvedStockingPower,
+                    profile.bangsShadowTint(),
+                    resolvedBangsShadowOffsetPx,
+                    clamp(rawThroughHair, 0.0f, 0.85f),
+                    resolvedStockingBaseOpacity,
+                    resolvedStockingEdgeBias,
+                    resolvedStockingAnisoIntensity,
+                    resolvedStockingAnisoPower,
+                    resolvedOutlineMode,
+                    resolvedStockingWhiteHint
             );
         }
 
@@ -625,6 +991,21 @@ public record FxEffect(String id, String name, Path root, Kind kind,
             if (containsAny(lower, "skin", "hada", "body", "neck", "leg", "arm", "hand", "肌", "はだ", "肤", "体")) return "skin";
             if (containsAny(lower, "cloth", "coat", "shirt", "skirt", "dress", "jacket", "ribbon", "sock", "shoe", "leather", "服", "衣", "袖", "スカート", "リボン", "靴", "布", "革", "皮")) return "cloth";
             return "default";
+        }
+
+        /** 识别需要排除透发渲染的眼白与眼镜材质。 */
+        private static boolean isExcludedThroughHairLabel(String materialName) {
+            String lower = materialName == null ? "" : materialName.toLowerCase(Locale.ROOT);
+            return containsAny(lower, "sclera", "eyewhite", "whiteeye", "白目", "眼白", "glass", "lens", "spectacle");
+        }
+
+        /** 识别需要参与透发眉眼渲染的眉毛/睫毛/眼线材质，排除眼白与眼镜。 */
+        public static boolean isThroughHairLabel(String materialName) {
+            if (isExcludedThroughHairLabel(materialName)) {
+                return false;
+            }
+            String lower = materialName == null ? "" : materialName.toLowerCase(Locale.ROOT);
+            return containsAny(lower, "brow", "eyebrow", "眉", "まゆ", "lash", "eyelash", "まつ毛", "まつげ", "睫毛", "eyeline", "アイライン");
         }
 
         /** 识别皮衣/漆皮/皮革类高光材质，驱动局部 GGX 微表面反射。 */

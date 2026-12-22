@@ -27,6 +27,7 @@ public abstract class ToonShaderBase {
     private final Set<String> failedVariants = new HashSet<>();
     private String activeProfile;
     private ToonUniformBridge lightingBridge;
+    private final CelUniforms cel = new CelUniforms();
     private final GenericToonLighting genericLighting = new GenericToonLighting();
     private final ToonOutlineLighting outlineLighting = new ToonOutlineLighting();
     private final TerrainShadowBinding terrainShadow = new TerrainShadowBinding();
@@ -50,7 +51,32 @@ public abstract class ToonShaderBase {
     private int outlineColorSlot;
     private int disableTransparencyLocation = -1, outlineDisableTransparencyLocation = -1;
 
-    private record Programs(int main, int outline) {}
+    private record CommonLocations(
+            int projMatLocation, int modelViewMatLocation, int sampler0Location,
+            int lightIntensityLocation, int toonLevelsLocation, int toonTransitionSoftnessLocation,
+            int shaderFlatnessLocation, int baseBrightnessLocation, int shadowBrightnessLocation,
+            int shaderSphereSuppressionLocation, int worldShadowSoftnessLocation,
+            int rimPowerLocation, int rimIntensityLocation, int shadowColorLocation,
+            int specularPowerLocation, int specularIntensityLocation, int lightDirLocation,
+            int alphaCutoffLocation, int hairAlphaCutoffLocation,
+            int disableTransparencyLocation, int outlineDisableTransparencyLocation,
+            int globalAlphaLocation, int packLightingLocation, int lightmapLocation,
+            int mainOutputMatrixLocation, int mainOutputFarLocation,
+            int eyeEmissionLocation, int skinEmissionLocation, int skinGlowCaptureLocation,
+            int eyeMaterialMaskLocation, int outlinePremultipliedLocation, int outlineOcclusionLocation,
+            int outlineProjMatLocation, int outlineModelViewMatLocation, int outlineWidthLocation,
+            int outlineColorLocation, int outlineAlphaLocation, int outlineSamplerLocation,
+            int outlineAlphaCutoffLocation, int outlineUseTextureAlphaLocation,
+            int outlineAutoMaterialColorLocation, int outlineMaterialDiffuseLocation,
+            int outlineSkinMaterialLocation, int outlineRegionLocation,
+            int outlineBodyMaskLocation, int outlineMaskOriginLocation,
+            int positionLocation, int normalLocation, int uv0Location,
+            int outlinePositionLocation, int outlineNormalLocation, int outlineUvLocation,
+            int outlineEdgeScaleLocation
+    ) {}
+
+    private record Programs(int main, int outline, ToonUniformBridge mainBridge, ToonUniformBridge outlineBridge,
+                            CommonLocations locations) {}
 
     protected static final String MAIN_FRAGMENT_SHADER_BODY =
             AssetsUtil.getAssetsAsString("shader/toon_main_body.frag.glsl");
@@ -159,24 +185,33 @@ public abstract class ToonShaderBase {
                     failedVariants.add(key);
                     return false;
                 }
-                programs = new Programs(main, outline);
+                ToonUniformBridge mainBridge = profile.lightingSource().isEmpty() ? null : new ToonUniformBridge(profile.lightingSource());
+                ToonUniformBridge outlineBridge = profile.lightingSource().isEmpty() ? null : new ToonUniformBridge(profile.lightingSource());
+                CommonLocations locs = captureCommonLocations(main, outline);
+                programs = new Programs(main, outline, mainBridge, outlineBridge, locs);
                 variants.put(key, programs);
             }
             terrainShadow.close();
             packLightingReady = false;
+            boolean programChanged = mainProgram != programs.main() || outlineProgram != programs.outline();
             mainProgram = programs.main();
             outlineProgram = programs.outline();
             activeProfile = key;
             if (LIGHTING_DEBUG_MODE > 0) logger.info("Toon lighting debug={} ToonOutputProfile={}", LIGHTING_DEBUG_MODE, key);
             outlineColorSlot = profile.colorOutputSlot();
             colorOutputEncoding = profile.colorOutputEncoding();
-            lightingBridge = profile.lightingSource().isEmpty() ? null : new ToonUniformBridge(profile.lightingSource());
+            lightingBridge = programs.mainBridge();
             lightingSyncWarned = false;
-            // 每个变体的 uniform 位置独立，切换后重新绑定。
-            initCommonUniforms();
-            initCommonAttributes();
-            outlineLighting.select(outlineProgram, profile.lightingSource());
-            onInitialized();
+            // 每个变体的 uniform 位置独立，切换时直接应用已缓存位置。
+            if (programChanged) {
+                applyCommonLocations(programs.locations());
+                cel.select(mainProgram);
+                genericLighting.select(mainProgram);
+            }
+            outlineLighting.select(outlineProgram, programs.outlineBridge());
+            if (programChanged) {
+                onInitialized();
+            }
             initialized = true;
             trimVariants();
             return true;
@@ -262,74 +297,131 @@ public abstract class ToonShaderBase {
         }
     }
 
-    private static void deletePrograms(Programs programs) {
+    private void deletePrograms(Programs programs) {
         TranslucentBatchShader.forget(programs.main());
+        com.shiroha.mmdskin.render.material.ProgramSamplerLayout.forget(programs.main());
         com.shiroha.mmdskin.render.material.ProgramSamplerLayout.forget(programs.outline());
+        cel.forget(programs.main());
+        genericLighting.forget(programs.main());
+        outlineLighting.forget(programs.outline());
+        terrainShadow.forget(programs.main());
+        terrainShadow.forget(programs.outline());
         GL46C.glDeleteProgram(programs.main());
         GL46C.glDeleteProgram(programs.outline());
     }
-    private void initCommonUniforms() {
 
-        projMatLocation = GL46C.glGetUniformLocation(mainProgram, "ProjMat");
-        modelViewMatLocation = GL46C.glGetUniformLocation(mainProgram, "ModelViewMat");
-        sampler0Location = GL46C.glGetUniformLocation(mainProgram, "Sampler0");
-        lightIntensityLocation = GL46C.glGetUniformLocation(mainProgram, "LightIntensity");
-        toonLevelsLocation = GL46C.glGetUniformLocation(mainProgram, "ToonLevels");
-        toonTransitionSoftnessLocation = GL46C.glGetUniformLocation(mainProgram, "ToonTransitionSoftness");
-        shaderFlatnessLocation = GL46C.glGetUniformLocation(mainProgram, "ToonShaderFlatness");
-        baseBrightnessLocation = GL46C.glGetUniformLocation(mainProgram, "ToonBaseBrightness");
-        shadowBrightnessLocation = GL46C.glGetUniformLocation(mainProgram, "ToonShadowBrightness");
-        shaderSphereSuppressionLocation = GL46C.glGetUniformLocation(mainProgram, "ToonShaderSphereSuppression");
-        worldShadowSoftnessLocation = GL46C.glGetUniformLocation(mainProgram, "ToonWorldShadowSoftness");
-        rimPowerLocation = GL46C.glGetUniformLocation(mainProgram, "RimPower");
-        rimIntensityLocation = GL46C.glGetUniformLocation(mainProgram, "RimIntensity");
-        shadowColorLocation = GL46C.glGetUniformLocation(mainProgram, "ShadowColor");
-        specularPowerLocation = GL46C.glGetUniformLocation(mainProgram, "SpecularPower");
-        specularIntensityLocation = GL46C.glGetUniformLocation(mainProgram, "SpecularIntensity");
-        lightDirLocation = GL46C.glGetUniformLocation(mainProgram, "LightDir");
-        alphaCutoffLocation = GL46C.glGetUniformLocation(mainProgram, "AlphaCutoff");
-        hairAlphaCutoffLocation = GL46C.glGetUniformLocation(mainProgram, "HairAlphaCutoff");
-        disableTransparencyLocation = GL46C.glGetUniformLocation(mainProgram, "DisableTransparency");
-        outlineDisableTransparencyLocation = GL46C.glGetUniformLocation(outlineProgram, "DisableTransparency");
-        globalAlphaLocation = GL46C.glGetUniformLocation(mainProgram, "GlobalAlpha");
-        packLightingLocation = GL46C.glGetUniformLocation(mainProgram, "UsePackLighting");
-        lightmapLocation = GL46C.glGetUniformLocation(mainProgram, "ToonLightmap");
-        mainOutputMatrixLocation = GL46C.glGetUniformLocation(mainProgram, "ToonViewToWorld");
-        mainOutputFarLocation = GL46C.glGetUniformLocation(mainProgram, "ToonFar");
-        eyeEmissionLocation = GL46C.glGetUniformLocation(mainProgram, "EyeEmission");
-        skinEmissionLocation = GL46C.glGetUniformLocation(mainProgram, "SkinEmission");
-        skinGlowCaptureLocation = GL46C.glGetUniformLocation(mainProgram, "SkinGlowCapture");
-        genericLighting.select(mainProgram);
-        eyeMaterialMaskLocation = GL46C.glGetUniformLocation(mainProgram, "EyeMaterialMask");
-        outlinePremultipliedLocation = GL46C.glGetUniformLocation(outlineProgram, "Premultiplied");
-        outlineOcclusionLocation = GL46C.glGetUniformLocation(outlineProgram, "OcclusionPass");
-
-        outlineProjMatLocation = GL46C.glGetUniformLocation(outlineProgram, "ProjMat");
-        outlineModelViewMatLocation = GL46C.glGetUniformLocation(outlineProgram, "ModelViewMat");
-        outlineWidthLocation = GL46C.glGetUniformLocation(outlineProgram, "OutlineWidth");
-        outlineColorLocation = GL46C.glGetUniformLocation(outlineProgram, "OutlineColor");
-        outlineAlphaLocation = GL46C.glGetUniformLocation(outlineProgram, "OutlineAlpha");
-        outlineSamplerLocation = GL46C.glGetUniformLocation(outlineProgram, "Sampler0");
-        outlineAlphaCutoffLocation = GL46C.glGetUniformLocation(outlineProgram, "AlphaCutoff");
-        outlineUseTextureAlphaLocation = GL46C.glGetUniformLocation(outlineProgram, "UseTextureAlpha");
-        outlineAutoMaterialColorLocation = GL46C.glGetUniformLocation(outlineProgram, "AutoMaterialColor");
-        outlineMaterialDiffuseLocation = GL46C.glGetUniformLocation(outlineProgram, "MaterialDiffuse");
-        outlineSkinMaterialLocation = GL46C.glGetUniformLocation(outlineProgram, "OutlineSkinMaterial");
-        outlineRegionLocation = GL46C.glGetUniformLocation(outlineProgram, "OutlineRegion");
-        outlineBodyMaskLocation = GL46C.glGetUniformLocation(outlineProgram, "OutlineBodyMask");
-        outlineMaskOriginLocation = GL46C.glGetUniformLocation(outlineProgram, "OutlineMaskOrigin");
+    private static CommonLocations captureCommonLocations(int main, int outline) {
+        return new CommonLocations(
+                GL46C.glGetUniformLocation(main, "ProjMat"),
+                GL46C.glGetUniformLocation(main, "ModelViewMat"),
+                GL46C.glGetUniformLocation(main, "Sampler0"),
+                GL46C.glGetUniformLocation(main, "LightIntensity"),
+                GL46C.glGetUniformLocation(main, "ToonLevels"),
+                GL46C.glGetUniformLocation(main, "ToonTransitionSoftness"),
+                GL46C.glGetUniformLocation(main, "ToonShaderFlatness"),
+                GL46C.glGetUniformLocation(main, "ToonBaseBrightness"),
+                GL46C.glGetUniformLocation(main, "ToonShadowBrightness"),
+                GL46C.glGetUniformLocation(main, "ToonShaderSphereSuppression"),
+                GL46C.glGetUniformLocation(main, "ToonWorldShadowSoftness"),
+                GL46C.glGetUniformLocation(main, "RimPower"),
+                GL46C.glGetUniformLocation(main, "RimIntensity"),
+                GL46C.glGetUniformLocation(main, "ShadowColor"),
+                GL46C.glGetUniformLocation(main, "SpecularPower"),
+                GL46C.glGetUniformLocation(main, "SpecularIntensity"),
+                GL46C.glGetUniformLocation(main, "LightDir"),
+                GL46C.glGetUniformLocation(main, "AlphaCutoff"),
+                GL46C.glGetUniformLocation(main, "HairAlphaCutoff"),
+                GL46C.glGetUniformLocation(main, "DisableTransparency"),
+                GL46C.glGetUniformLocation(outline, "DisableTransparency"),
+                GL46C.glGetUniformLocation(main, "GlobalAlpha"),
+                GL46C.glGetUniformLocation(main, "UsePackLighting"),
+                GL46C.glGetUniformLocation(main, "ToonLightmap"),
+                GL46C.glGetUniformLocation(main, "ToonViewToWorld"),
+                GL46C.glGetUniformLocation(main, "ToonFar"),
+                GL46C.glGetUniformLocation(main, "EyeEmission"),
+                GL46C.glGetUniformLocation(main, "SkinEmission"),
+                GL46C.glGetUniformLocation(main, "SkinGlowCapture"),
+                GL46C.glGetUniformLocation(main, "EyeMaterialMask"),
+                GL46C.glGetUniformLocation(outline, "Premultiplied"),
+                GL46C.glGetUniformLocation(outline, "OcclusionPass"),
+                GL46C.glGetUniformLocation(outline, "ProjMat"),
+                GL46C.glGetUniformLocation(outline, "ModelViewMat"),
+                GL46C.glGetUniformLocation(outline, "OutlineWidth"),
+                GL46C.glGetUniformLocation(outline, "OutlineColor"),
+                GL46C.glGetUniformLocation(outline, "OutlineAlpha"),
+                GL46C.glGetUniformLocation(outline, "Sampler0"),
+                GL46C.glGetUniformLocation(outline, "AlphaCutoff"),
+                GL46C.glGetUniformLocation(outline, "UseTextureAlpha"),
+                GL46C.glGetUniformLocation(outline, "AutoMaterialColor"),
+                GL46C.glGetUniformLocation(outline, "MaterialDiffuse"),
+                GL46C.glGetUniformLocation(outline, "OutlineSkinMaterial"),
+                GL46C.glGetUniformLocation(outline, "OutlineRegion"),
+                GL46C.glGetUniformLocation(outline, "OutlineBodyMask"),
+                GL46C.glGetUniformLocation(outline, "OutlineMaskOrigin"),
+                GL46C.glGetAttribLocation(main, "Position"),
+                GL46C.glGetAttribLocation(main, "Normal"),
+                GL46C.glGetAttribLocation(main, "UV0"),
+                GL46C.glGetAttribLocation(outline, "Position"),
+                GL46C.glGetAttribLocation(outline, "Normal"),
+                GL46C.glGetAttribLocation(outline, "UV0"),
+                GL46C.glGetAttribLocation(outline, "EdgeScale")
+        );
     }
 
-    private void initCommonAttributes() {
-
-        positionLocation = GL46C.glGetAttribLocation(mainProgram, "Position");
-        normalLocation = GL46C.glGetAttribLocation(mainProgram, "Normal");
-        uv0Location = GL46C.glGetAttribLocation(mainProgram, "UV0");
-
-        outlinePositionLocation = GL46C.glGetAttribLocation(outlineProgram, "Position");
-        outlineNormalLocation = GL46C.glGetAttribLocation(outlineProgram, "Normal");
-        outlineUvLocation = GL46C.glGetAttribLocation(outlineProgram, "UV0");
-        outlineEdgeScaleLocation = GL46C.glGetAttribLocation(outlineProgram, "EdgeScale");
+    private void applyCommonLocations(CommonLocations loc) {
+        projMatLocation = loc.projMatLocation;
+        modelViewMatLocation = loc.modelViewMatLocation;
+        sampler0Location = loc.sampler0Location;
+        lightIntensityLocation = loc.lightIntensityLocation;
+        toonLevelsLocation = loc.toonLevelsLocation;
+        toonTransitionSoftnessLocation = loc.toonTransitionSoftnessLocation;
+        shaderFlatnessLocation = loc.shaderFlatnessLocation;
+        baseBrightnessLocation = loc.baseBrightnessLocation;
+        shadowBrightnessLocation = loc.shadowBrightnessLocation;
+        shaderSphereSuppressionLocation = loc.shaderSphereSuppressionLocation;
+        worldShadowSoftnessLocation = loc.worldShadowSoftnessLocation;
+        rimPowerLocation = loc.rimPowerLocation;
+        rimIntensityLocation = loc.rimIntensityLocation;
+        shadowColorLocation = loc.shadowColorLocation;
+        specularPowerLocation = loc.specularPowerLocation;
+        specularIntensityLocation = loc.specularIntensityLocation;
+        lightDirLocation = loc.lightDirLocation;
+        alphaCutoffLocation = loc.alphaCutoffLocation;
+        hairAlphaCutoffLocation = loc.hairAlphaCutoffLocation;
+        disableTransparencyLocation = loc.disableTransparencyLocation;
+        outlineDisableTransparencyLocation = loc.outlineDisableTransparencyLocation;
+        globalAlphaLocation = loc.globalAlphaLocation;
+        packLightingLocation = loc.packLightingLocation;
+        lightmapLocation = loc.lightmapLocation;
+        mainOutputMatrixLocation = loc.mainOutputMatrixLocation;
+        mainOutputFarLocation = loc.mainOutputFarLocation;
+        eyeEmissionLocation = loc.eyeEmissionLocation;
+        skinEmissionLocation = loc.skinEmissionLocation;
+        skinGlowCaptureLocation = loc.skinGlowCaptureLocation;
+        eyeMaterialMaskLocation = loc.eyeMaterialMaskLocation;
+        outlinePremultipliedLocation = loc.outlinePremultipliedLocation;
+        outlineOcclusionLocation = loc.outlineOcclusionLocation;
+        outlineProjMatLocation = loc.outlineProjMatLocation;
+        outlineModelViewMatLocation = loc.outlineModelViewMatLocation;
+        outlineWidthLocation = loc.outlineWidthLocation;
+        outlineColorLocation = loc.outlineColorLocation;
+        outlineAlphaLocation = loc.outlineAlphaLocation;
+        outlineSamplerLocation = loc.outlineSamplerLocation;
+        outlineAlphaCutoffLocation = loc.outlineAlphaCutoffLocation;
+        outlineUseTextureAlphaLocation = loc.outlineUseTextureAlphaLocation;
+        outlineAutoMaterialColorLocation = loc.outlineAutoMaterialColorLocation;
+        outlineMaterialDiffuseLocation = loc.outlineMaterialDiffuseLocation;
+        outlineSkinMaterialLocation = loc.outlineSkinMaterialLocation;
+        outlineRegionLocation = loc.outlineRegionLocation;
+        outlineBodyMaskLocation = loc.outlineBodyMaskLocation;
+        outlineMaskOriginLocation = loc.outlineMaskOriginLocation;
+        positionLocation = loc.positionLocation;
+        normalLocation = loc.normalLocation;
+        uv0Location = loc.uv0Location;
+        outlinePositionLocation = loc.outlinePositionLocation;
+        outlineNormalLocation = loc.outlineNormalLocation;
+        outlineUvLocation = loc.outlineUvLocation;
+        outlineEdgeScaleLocation = loc.outlineEdgeScaleLocation;
     }
 
     protected int compileProgram(String vertexSource, String fragmentSource, String name) {
@@ -339,6 +431,8 @@ public abstract class ToonShaderBase {
     public void useMain() {
         if (mainProgram > 0) {
             GL46C.glUseProgram(mainProgram);
+            var runtime = com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.active();
+            cel.upload(runtime == null ? null : runtime.celLook());
             setSkinGlowCapture(0);
             GL46C.glUniform1f(worldShadowSoftnessLocation, worldShadowSoftness);
             GL46C.glUniform1f(baseBrightnessLocation, outlineLighting.baseBrightness);
@@ -642,8 +736,11 @@ public abstract class ToonShaderBase {
         com.shiroha.mmdskin.render.outline.SkinGlowPass.release();
         com.shiroha.mmdskin.render.outline.StyleDepthPass.release();
         com.shiroha.mmdskin.ui.paperdoll.PaperDollRenderer.releaseCache();
-        variants.values().forEach(ToonShaderBase::deletePrograms);
+        variants.values().forEach(this::deletePrograms);
         variants.clear();
+        cel.clear();
+        genericLighting.clear();
+        outlineLighting.clear();
         failedVariants.clear();
         mainProgram = 0;
         outlineProgram = 0;

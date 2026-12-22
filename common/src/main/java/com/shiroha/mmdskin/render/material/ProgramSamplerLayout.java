@@ -67,7 +67,12 @@ public final class ProgramSamplerLayout {
         return -1;
     }
 
-    public static void forget(int program) { CACHE.remove(program); }
+    public static void forget(int program) {
+        CACHE.remove(program);
+        MaterialShaderBinding.forget(program);
+        com.shiroha.mmdskin.render.effectpack.FxMaterialBinding.forget(program);
+        com.shiroha.mmdskin.render.shader.EyeEmissionBuffer.forget(program);
+    }
 
     /** Use the host comparison sampler's filtering for an additional depth receiver. */
     public static int comparisonShadowUnit(int program, int... ownLocations) {
@@ -76,7 +81,7 @@ public final class ProgramSamplerLayout {
         for (Sampler sampler : metadata.samplers) {
             if (sampler.type != GL46C.GL_SAMPLER_2D_SHADOW) continue;
             for (int location : sampler.locations) {
-                if (location >= 0 && java.util.Arrays.stream(ownLocations).noneMatch(own -> own == location))
+                if (location >= 0 && !contains(ownLocations, location))
                     return GL46C.glGetUniformi(program, location);
             }
         }
@@ -85,19 +90,33 @@ public final class ProgramSamplerLayout {
 
     /** 为一个完整的附加材质层同时分配单元，避免层内尚未设置的 uniform 互相占位。 */
     public static int[] effectUnits(int program, int[] ownLocations, int count) {
+        return freeUnits(program, 3, count, ownLocations);
+    }
+
+    /** 使用缓存的 sampler 元数据分配空闲纹理单元。 */
+    public static int[] freeUnits(int program, int minUnit, int count, int... ownLocations) {
+        if (count <= 0) return new int[0];
         Metadata metadata = metadata(program, true);
         if (metadata == null) return new int[0];
         boolean[] occupied = new boolean[GL46C.glGetInteger(GL46C.GL_MAX_TEXTURE_IMAGE_UNITS)];
         for (Sampler sampler : metadata.samplers) for (int location : sampler.locations) {
-            if (java.util.Arrays.stream(ownLocations).anyMatch(own -> own == location)) continue;
+            if (contains(ownLocations, location)) continue;
             int unit = GL46C.glGetUniformi(program, location);
             if (unit >= 0 && unit < occupied.length) occupied[unit] = true;
         }
         int[] result = new int[count];
         int next = 0;
-        for (int unit = occupied.length - 1; unit >= 3 && next < count; unit--)
+        for (int unit = occupied.length - 1; unit >= minUnit && next < count; unit--)
             if (!occupied[unit]) result[next++] = unit;
         return next == count ? result : new int[0];
+    }
+
+    private static boolean contains(int[] values, int target) {
+        if (values == null) return false;
+        for (int value : values) {
+            if (value == target) return true;
+        }
+        return false;
     }
 
     int program() { return program; }

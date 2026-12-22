@@ -18,22 +18,102 @@ public final class SubMeshDrawHelper {
     private SubMeshDrawHelper() {
     }
 
+    public static boolean hasAnySkinOrNeonGlow(ByteBuffer data, int count, ModelMaterial[] materials,
+                                               AlphaResolver alphaResolver, ByteBuffer morphs) {
+        DrawMaterialCache cache = new DrawMaterialCache(materials, morphs, alphaResolver, null);
+        for (int submesh = 0; submesh < count; submesh++) {
+            int base = submesh * SUB_MESH_STRIDE;
+            int materialId = data.getInt(base);
+            if (data.get(base + 16) == 0 || data.getInt(base + 8) <= 0
+                    || materialId < 0 || materialId >= materials.length) continue;
+            ModelMaterial material = materials[materialId];
+            if (material == null) continue;
+            MaterialRenderState state = cache.resolve(materialId, data.getFloat(base + 12));
+            if (state.alpha < 0.001f) continue;
+            if (material.isSkin()) return true;
+            var style = cache.effect(materialId).resolvedStyle();
+            if (style != null && style.categoryCode() == 9 && style.emissiveBoost() > 0.0f) return true;
+        }
+        return false;
+    }
+
+    public static boolean hasAnyStyleHair(ByteBuffer data, int count, ModelMaterial[] materials,
+                                          AlphaResolver alphaResolver, ByteBuffer morphs) {
+        DrawMaterialCache cache = new DrawMaterialCache(materials, morphs, alphaResolver, null);
+        for (int submesh = 0; submesh < count; submesh++) {
+            int base = submesh * SUB_MESH_STRIDE;
+            int materialId = data.getInt(base);
+            if (data.get(base + 16) == 0 || data.getInt(base + 8) <= 0
+                    || materialId < 0 || materialId >= materials.length) continue;
+            ModelMaterial material = materials[materialId];
+            if (material == null) continue;
+            MaterialRenderState state = cache.resolve(materialId, data.getFloat(base + 12));
+            if (state.alpha < 0.001f) continue;
+            if (material.isHair()) return true;
+            var style = cache.effect(materialId).resolvedStyle();
+            if (style != null && style.categoryCode() == 3) return true;
+        }
+        return false;
+    }
+
+    public static boolean hasAnyStyleThroughHair(ByteBuffer data, int count, ModelMaterial[] materials,
+                                                 AlphaResolver alphaResolver, ByteBuffer morphs) {
+        DrawMaterialCache cache = new DrawMaterialCache(materials, morphs, alphaResolver, null);
+        for (int submesh = 0; submesh < count; submesh++) {
+            int base = submesh * SUB_MESH_STRIDE;
+            int materialId = data.getInt(base);
+            if (data.get(base + 16) == 0 || data.getInt(base + 8) <= 0
+                    || materialId < 0 || materialId >= materials.length) continue;
+            ModelMaterial material = materials[materialId];
+            if (material == null) continue;
+            MaterialRenderState state = cache.resolve(materialId, data.getFloat(base + 12));
+            if (state.alpha < 0.001f) continue;
+            var style = cache.effect(materialId).resolvedStyle();
+            if (style != null && style.throughHairAlpha() > 0.0f) return true;
+        }
+        return false;
+    }
+
     public static void drawSkinGlow(ByteBuffer data, int count, int indexElementSize, int indexType,
                                     TextureResolver textures, AlphaResolver alphaResolver,
                                     ModelMaterial[] materials, ByteBuffer morphs, boolean depthOnly) {
         DrawMaterialCache cache = new DrawMaterialCache(materials, morphs, alphaResolver, textures);
-        try (MaterialShaderBinding binding = new MaterialShaderBinding();
-             var effects = new com.shiroha.mmdskin.render.effectpack.FxMaterialBinding(false)) {
+        if (!depthOnly) {
+            boolean anyGlow = false;
             for (int submesh = 0; submesh < count; submesh++) {
                 int base = submesh * SUB_MESH_STRIDE;
                 int materialId = data.getInt(base);
                 if (data.get(base + 16) == 0 || data.getInt(base + 8) <= 0
-                        || materialId < 0 || materialId >= materials.length
-                        || (!depthOnly && !materials[materialId].isSkin())) continue;
+                        || materialId < 0 || materialId >= materials.length) continue;
                 MaterialRenderState material = cache.resolve(materialId, data.getFloat(base + 12));
                 if (material.alpha < 0.001f) continue;
+                var style = cache.effect(materialId).resolvedStyle();
+                if (materials[materialId].isSkin()
+                        || (style != null && style.categoryCode() == 9 && style.emissiveBoost() > 0.0f)) {
+                    anyGlow = true;
+                    break;
+                }
+            }
+            if (!anyGlow) return;
+        }
+        var runtime = com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.active();
+        boolean bindEffects = !depthOnly || (runtime != null && runtime.hasExternalAlpha());
+        try (MaterialShaderBinding binding = new MaterialShaderBinding();
+             var effects = bindEffects ? new com.shiroha.mmdskin.render.effectpack.FxMaterialBinding(false, false) : null) {
+            for (int submesh = 0; submesh < count; submesh++) {
+                int base = submesh * SUB_MESH_STRIDE;
+                int materialId = data.getInt(base);
+                if (data.get(base + 16) == 0 || data.getInt(base + 8) <= 0
+                        || materialId < 0 || materialId >= materials.length) continue;
+                MaterialRenderState material = cache.resolve(materialId, data.getFloat(base + 12));
+                if (material.alpha < 0.001f) continue;
+                var effect = cache.effect(materialId);
+                var style = effect.resolvedStyle();
+                boolean styleNeon = style != null && style.categoryCode() == 9 && style.emissiveBoost() > 0.0f;
+                // The occlusion pass needs all geometry, including hair and clothing.
+                if (!depthOnly && !materials[materialId].isSkin() && !styleNeon) continue;
                 binding.apply(material, 0);
-                effects.apply(cache.effect(materialId));
+                if (effects != null) effects.apply(effect);
                 GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, cache.texture(materialId));
                 if (data.get(base + 17) != 0) GL46C.glDisable(GL46C.GL_CULL_FACE);
                 else {
@@ -43,6 +123,115 @@ public final class SubMeshDrawHelper {
                 GL46C.glDrawElements(GL46C.GL_TRIANGLES, data.getInt(base + 8), indexType,
                         (long) data.getInt(base + 4) * indexElementSize);
             }
+        }
+    }
+
+    public static void drawStyleHairDepth(ByteBuffer data, int count, int indexElementSize, int indexType,
+                                          TextureResolver textures, AlphaResolver alphaResolver,
+                                          ModelMaterial[] materials, ByteBuffer morphs) {
+        DrawMaterialCache cache = new DrawMaterialCache(materials, morphs, alphaResolver, textures);
+        boolean anyHair = false;
+        for (int submesh = 0; submesh < count; submesh++) {
+            int base = submesh * SUB_MESH_STRIDE;
+            int materialId = data.getInt(base);
+            if (data.get(base + 16) == 0 || data.getInt(base + 8) <= 0
+                    || materialId < 0 || materialId >= materials.length) continue;
+            MaterialRenderState material = cache.resolve(materialId, data.getFloat(base + 12));
+            if (material.alpha < 0.001f) continue;
+            var style = cache.effect(materialId).resolvedStyle();
+            if (materials[materialId].isHair() || (style != null && style.categoryCode() == 3)) {
+                anyHair = true;
+                break;
+            }
+        }
+        if (!anyHair) return;
+        var runtime = com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.active();
+        boolean bindEffects = runtime != null && runtime.hasExternalAlpha();
+        try (MaterialShaderBinding binding = new MaterialShaderBinding();
+             var effects = bindEffects ? new com.shiroha.mmdskin.render.effectpack.FxMaterialBinding(false, false) : null) {
+            for (int submesh = 0; submesh < count; submesh++) {
+                int base = submesh * SUB_MESH_STRIDE;
+                int materialId = data.getInt(base);
+                if (data.get(base + 16) == 0 || data.getInt(base + 8) <= 0
+                        || materialId < 0 || materialId >= materials.length) continue;
+                MaterialRenderState material = cache.resolve(materialId, data.getFloat(base + 12));
+                if (material.alpha < 0.001f) continue;
+                var effect = cache.effect(materialId);
+                var style = effect.resolvedStyle();
+                if (!materials[materialId].isHair() && (style == null || style.categoryCode() != 3)) continue;
+                binding.apply(material, 0);
+                if (effects != null) effects.apply(effect);
+                GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, cache.texture(materialId));
+                if (data.get(base + 17) != 0) GL46C.glDisable(GL46C.GL_CULL_FACE);
+                else {
+                    GL46C.glEnable(GL46C.GL_CULL_FACE);
+                    GL46C.glCullFace(GL46C.GL_BACK);
+                }
+                GL46C.glDrawElements(GL46C.GL_TRIANGLES, data.getInt(base + 8), indexType,
+                        (long) data.getInt(base + 4) * indexElementSize);
+            }
+        }
+    }
+
+    public static void drawStyleThroughHair(ByteBuffer data, int count, int indexElementSize, int indexType,
+                                            TextureResolver textures, AlphaResolver alphaResolver,
+                                            ModelMaterial[] materials, ByteBuffer morphs) {
+        var runtime = com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.active();
+        if (runtime == null || !runtime.enabled() || !runtime.program().hasStyleThroughHair()
+                || !com.shiroha.mmdskin.render.outline.StyleDepthPass.currentHairCapture().valid()) {
+            return;
+        }
+        DrawMaterialCache cache = new DrawMaterialCache(materials, morphs, alphaResolver, textures);
+        boolean anyThroughHair = false;
+        for (int submesh = 0; submesh < count; submesh++) {
+            int base = submesh * SUB_MESH_STRIDE;
+            int materialId = data.getInt(base);
+            if (data.get(base + 16) == 0 || data.getInt(base + 8) <= 0
+                    || materialId < 0 || materialId >= materials.length) continue;
+            MaterialRenderState material = cache.resolve(materialId, data.getFloat(base + 12));
+            if (material.alpha < 0.001f) continue;
+            var style = cache.effect(materialId).resolvedStyle();
+            if (style != null && style.throughHairAlpha() > 0.0f) {
+                anyThroughHair = true;
+                break;
+            }
+        }
+        if (!anyThroughHair) return;
+        boolean previousDepthMask = GL46C.glGetBoolean(GL46C.GL_DEPTH_WRITEMASK);
+        boolean previousBlend = GL46C.glIsEnabled(GL46C.GL_BLEND);
+        GL46C.glDepthFunc(GL46C.GL_GEQUAL);
+        GL46C.glDepthMask(false);
+        GL46C.glEnable(GL46C.GL_BLEND);
+        try (MaterialShaderBinding binding = new MaterialShaderBinding();
+             var effects = new com.shiroha.mmdskin.render.effectpack.FxMaterialBinding(false)) {
+            for (int submesh = 0; submesh < count; submesh++) {
+                int base = submesh * SUB_MESH_STRIDE;
+                int materialId = data.getInt(base);
+                if (data.get(base + 16) == 0 || data.getInt(base + 8) <= 0
+                        || materialId < 0 || materialId >= materials.length) continue;
+                MaterialRenderState material = cache.resolve(materialId, data.getFloat(base + 12));
+                if (material.alpha < 0.001f) continue;
+                var effect = cache.effect(materialId);
+                var style = effect.resolvedStyle();
+                if (style == null || style.throughHairAlpha() <= 0.0f) continue;
+                binding.apply(material, 0);
+                effects.apply(effect);
+                effects.setThroughHairAlpha(style.throughHairAlpha());
+                GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, cache.texture(materialId));
+                if (data.get(base + 17) != 0) GL46C.glDisable(GL46C.GL_CULL_FACE);
+                else {
+                    GL46C.glEnable(GL46C.GL_CULL_FACE);
+                    GL46C.glCullFace(GL46C.GL_BACK);
+                }
+                GL46C.glDrawElements(GL46C.GL_TRIANGLES, data.getInt(base + 8), indexType,
+                        (long) data.getInt(base + 4) * indexElementSize);
+            }
+            effects.setThroughHairAlpha(0.0f);
+        } finally {
+            GL46C.glDepthFunc(GL46C.GL_LEQUAL);
+            GL46C.glDepthMask(previousDepthMask);
+            if (!previousBlend) GL46C.glDisable(GL46C.GL_BLEND);
+            RenderSystem.enableCull();
         }
     }
 
@@ -79,12 +268,23 @@ public final class SubMeshDrawHelper {
                             ModelMaterial[] materials, ByteBuffer materialMorphs, boolean shadowPass,
                             java.util.function.IntConsumer beforeDraw, TranslucentDrawOrder order,
                             TranslucentDrawOrder.Inputs geometry) {
+        draw(subMeshDataBuf, subMeshCount, indexElementSize, indexType, textureResolver, alphaResolver,
+                materials, materialMorphs, shadowPass, beforeDraw, order, geometry, false, false);
+    }
+
+    public static void draw(ByteBuffer subMeshDataBuf, int subMeshCount, int indexElementSize, int indexType,
+                            TextureResolver textureResolver, AlphaResolver alphaResolver,
+                            ModelMaterial[] materials, ByteBuffer materialMorphs, boolean shadowPass,
+                            java.util.function.IntConsumer beforeDraw, TranslucentDrawOrder order,
+                            TranslucentDrawOrder.Inputs geometry, boolean guiScene, boolean paperDoll) {
         RenderSystem.activeTexture(GL46C.GL_TEXTURE0);
         int lastBoundTexture = -1;
         boolean previousDepthMask = GL46C.glGetBoolean(GL46C.GL_DEPTH_WRITEMASK);
         boolean hasTranslucentDraws = false;
         int originalIndices=GL46C.glGetInteger(GL46C.GL_ELEMENT_ARRAY_BUFFER_BINDING);
         DrawMaterialCache materialCache = new DrawMaterialCache(materials, materialMorphs, alphaResolver, textureResolver);
+        var fxRuntime = com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.active();
+        boolean hasExternalAlpha = fxRuntime != null && fxRuntime.hasExternalAlpha();
         boolean opaqueShadow = shadowPass && ConfigManager.isShadowOpaque();
         boolean anyAlphaSource = !shadowPass && hasAnyAlphaSource(subMeshDataBuf, subMeshCount, materials, materialCache);
         try (ShadowTextureAlpha shadowAlpha = opaqueShadow ? new ShadowTextureAlpha() : null;
@@ -104,14 +304,18 @@ public final class SubMeshDrawHelper {
                     && WorldTransparencyPipeline.classicDepthPrepass();
             boolean worldFallback = translucent && !sharedWorld && !classicDepthPrepass
                     && WorldTransparencyPipeline.worldFallback(sharedWorld);
-            try (ToonTransparencyLayers layers = translucent && toon && !sharedWorld
+            try (ToonTransparencyLayers layers = !guiScene && translucent && toon && !sharedWorld
                      ? ToonTransparencyLayers.begin() : null) {
             boolean forceOpaque = !shadowPass && (binding.disablesTransparency() || !anyAlphaSource);
             // The compute renderer has no CPU positions. Without a Toon batch shader,
             // triangle sorting downloads animated vertices every frame and stalls the GPU.
             // Keep the old sorting path available when exact per-triangle ordering matters.
             boolean allowReadback = !Boolean.getBoolean("mmdskin.fastPlainShaderTransparency");
+            // StylePack 禁用 TranslucentBatchShader：在 4 层像素剥离已启用或纸娃娃 HUD 上跳过 CPU 排序/GPU 回读与碎批次拆分。
+            boolean batchUnavailable = com.shiroha.mmdskin.render.shader.TranslucentBatchShader.current() == null;
+            boolean skipUnbatchedSort = batchUnavailable && (layers != null || paperDoll);
             boolean sorted=!sharedWorld && !forceOpaque && !shadowPass && order!=null && geometry!=null
+                    && !skipUnbatchedSort
                     && TransparencyPassPolicy.useSortedSubmission(toon, geometry.positions() != null, allowReadback)
                     && order.prepare(geometry,subMeshDataBuf,subMeshCount,indexElementSize,materials,materialMorphs,
                     alphaResolver,textureResolver,materialCache);
@@ -120,7 +324,7 @@ public final class SubMeshDrawHelper {
             // 不透明部分先写深度；半透明三角形跨材质由远到近混合。
                 // Toon 对同一贴图的实心与半透明像素也分开，避免黑睫毛的实心部分丢失遮挡。
                 int passCount = TransparencyPassPolicy.passCount(shadowPass, forceOpaque, sharedWorld,
-                        classicDepthPrepass, worldFallback, toon, ToonTransparencySettings.disableDepthSeal());
+                        classicDepthPrepass, worldFallback, toon, ToonTransparencySettings.disableDepthSeal() || paperDoll);
                 boolean previousColorMask = GL46C.glGetBoolean(GL46C.GL_COLOR_WRITEMASK);
                 for (int pass = 0; pass < passCount; pass++) {
                     if (pass == 2 && !hasTranslucentDraws) break;
@@ -198,9 +402,14 @@ public final class SubMeshDrawHelper {
                                 int alphaPass = shadowPass ? 0
                                         : pass == 0 ? 1
                                         : pass == 2 && !classicDepthPrepass && !sharedWorld && !worldFallback ? 0 : 2;
+                                boolean peelStage = pass == 1 && layers != null && stage < layers.layers();
                                 binding.apply(state, alphaPass, opaqueShadow ? 1.0f : state.alpha);
-                                sphere.apply(material, state);
-                                if (!shadowPass) effects.apply(materialCache.effect(materialId));
+                                if (!peelStage) {
+                                    sphere.apply(material, state);
+                                    if (!shadowPass) effects.apply(materialCache.effect(materialId));
+                                } else if (!shadowPass && hasExternalAlpha) {
+                                    effects.apply(materialCache.effect(materialId));
+                                }
 
                                 if (bothFace) {
                                     RenderSystem.disableCull();

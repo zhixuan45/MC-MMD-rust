@@ -44,8 +44,9 @@ final class OutlineBodyMask implements AutoCloseable {
             GL46C.glGetBooleani_v(GL46C.GL_COLOR_WRITEMASK, 0, mask);
             try {
                 if (!bindTarget()) return false;
-                GL46C.glViewport(0, 0, width, height);
-                GL46C.glDisable(GL46C.GL_SCISSOR_TEST);
+                GL46C.glViewport(0, 0, viewport[2], viewport[3]);
+                GL46C.glEnable(GL46C.GL_SCISSOR_TEST);
+                GL46C.glScissor(0, 0, viewport[2], viewport[3]);
                 GL46C.glDisable(GL46C.GL_DEPTH_TEST);
                 GL46C.glDisable(GL46C.GL_CULL_FACE);
                 GL46C.glColorMaski(0, true, true, true, true);
@@ -71,12 +72,14 @@ final class OutlineBodyMask implements AutoCloseable {
             texture = GL46C.glGenTextures();
         }
         GL46C.glBindFramebuffer(GL46C.GL_DRAW_FRAMEBUFFER, framebuffer);
-        if (width != viewport[2] || height != viewport[3]) {
+        if (width < viewport[2] || height < viewport[3]) {
+            int allocWidth = Math.max(width, viewport[2]);
+            int allocHeight = Math.max(height, viewport[3]);
             int active = GL46C.glGetInteger(GL46C.GL_ACTIVE_TEXTURE);
             GL46C.glActiveTexture(GL46C.GL_TEXTURE0 + unit);
             try {
                 GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, texture);
-                GL46C.glTexImage2D(GL46C.GL_TEXTURE_2D, 0, GL46C.GL_R8, viewport[2], viewport[3], 0,
+                GL46C.glTexImage2D(GL46C.GL_TEXTURE_2D, 0, GL46C.GL_R8, allocWidth, allocHeight, 0,
                         GL46C.GL_RED, GL46C.GL_UNSIGNED_BYTE, 0L);
                 GL46C.glTexParameteri(GL46C.GL_TEXTURE_2D, GL46C.GL_TEXTURE_MIN_FILTER, GL46C.GL_NEAREST);
                 GL46C.glTexParameteri(GL46C.GL_TEXTURE_2D, GL46C.GL_TEXTURE_MAG_FILTER, GL46C.GL_NEAREST);
@@ -91,8 +94,8 @@ final class OutlineBodyMask implements AutoCloseable {
                 release();
                 return false;
             }
-            width = viewport[2];
-            height = viewport[3];
+            width = allocWidth;
+            height = allocHeight;
         }
         bindTexture(0, 0);
         return true;

@@ -138,10 +138,143 @@ class StylePackImporterTest {
         assertNull(data.rampTexture());
         assertNull(data.sdfTexture());
 
-        // 未声明 face profile 时，面部自动获得默认 0.72 球面法线混合
+        // 未声明 face profile 时，面部自动获得默认 0.72 球面法线混合及新字段安全默认值
         var face = data.resolveMaterial(0, "Face");
         assertEquals("face", face.category());
         assertEquals(0.72f, face.faceSphereNormalBlend(), 1e-5f);
+        assertArrayEquals(data.outlineTint(), face.outlineTint(), 1e-5f);
+        assertArrayEquals(new float[]{0.86f, 0.72f, 0.72f}, face.bangsShadowTint(), 1e-5f);
+        assertEquals(5.0f, face.bangsShadowOffsetPx(), 1e-5f);
+        assertEquals(0.0f, face.throughHairAlpha(), 1e-5f);
+        assertEquals(0.42f, face.stockingBaseOpacity(), 1e-5f);
+        assertEquals(0.62f, face.stockingEdgeBias(), 1e-5f);
+        assertEquals(0.0f, face.stockingAnisoIntensity(), 1e-5f);
+        assertEquals(18.0f, face.stockingAnisoPower(), 1e-5f);
+        assertFalse(FxProgram.of(List.of(effect)).hasStyleBangsShadow());
+        assertFalse(FxProgram.of(List.of(effect)).hasStyleThroughHair());
+    }
+
+    @Test void resolvesAnimeStyleFieldsPerCategoryOutlineThroughHairAndProgramFlags() {
+        var hsrEffect = StylePackImporter.builtin("hsr");
+        var zzzEffect = StylePackImporter.builtin("zzz");
+        var giEffect = StylePackImporter.builtin("genshin");
+        var mmdEffect = StylePackImporter.builtin("mmd");
+
+        assertTrue(FxProgram.of(List.of(hsrEffect)).hasStyleBangsShadow());
+        assertTrue(FxProgram.of(List.of(hsrEffect)).hasStyleThroughHair());
+        assertFalse(FxProgram.of(List.of(mmdEffect)).hasStyleBangsShadow());
+        assertFalse(FxProgram.of(List.of(mmdEffect)).hasStyleThroughHair());
+
+        assertEquals("soft_clip", giEffect.stylePack().toneMapOp());
+        assertTrue(zzzEffect.stylePack().transitionSoftness() > hsrEffect.stylePack().transitionSoftness());
+        assertTrue(zzzEffect.stylePack().rimIntensity() > hsrEffect.stylePack().rimIntensity());
+
+        for (var effect : List.of(hsrEffect, zzzEffect, giEffect)) {
+            var pack = effect.stylePack();
+            var face = pack.resolveMaterial(0, "Face");
+            var skin = pack.resolveMaterial(1, "Skin");
+            var hair = pack.resolveMaterial(2, "Hair");
+            var cloth = pack.resolveMaterial(3, "Cloth");
+            var stocking = pack.resolveMaterial(4, "leg_stocking");
+            var iris = pack.resolveMaterial(5, "Iris");
+            var eyebrow = pack.resolveMaterial(6, "Eyebrow");
+            var browJp = pack.resolveMaterial(7, "眉");
+            var lashJp = pack.resolveMaterial(8, "まつ毛");
+            var sclera = pack.resolveMaterial(9, "Sclera");
+            var whiteEye = pack.resolveMaterial(10, "白目");
+
+            assertTrue(face.bangsShadow());
+            assertFalse(hair.bangsShadow());
+            assertTrue(face.bangsShadowOffsetPx() > 0.0f);
+            assertEquals("auto", face.outlineMode());
+            assertEquals(0, face.outlineModeCode());
+            assertEquals("auto", skin.outlineMode());
+            assertEquals("auto", hair.outlineMode());
+            assertEquals("auto", cloth.outlineMode());
+            assertEquals("auto", stocking.outlineMode());
+            assertArrayEquals(face.outlineTint(), skin.outlineTint(), 1e-5f);
+            assertFalse(java.util.Arrays.equals(face.outlineTint(), hair.outlineTint()));
+
+            assertTrue(stocking.stockingBaseOpacity() > 0.0f && stocking.stockingBaseOpacity() < 1.0f);
+            assertTrue(stocking.stockingEdgeBias() > 0.0f);
+            assertTrue(stocking.stockingAnisoIntensity() > 0.0f);
+            assertTrue(stocking.stockingAnisoPower() >= 4.0f);
+
+            assertTrue(iris.throughHairAlpha() > 0.0f);
+            assertEquals(iris.throughHairAlpha(), eyebrow.throughHairAlpha(), 1e-5f);
+            assertEquals(iris.throughHairAlpha(), browJp.throughHairAlpha(), 1e-5f);
+            assertEquals(iris.throughHairAlpha(), lashJp.throughHairAlpha(), 1e-5f);
+            assertEquals(0.0f, sclera.throughHairAlpha(), 1e-5f);
+            assertEquals(0.0f, whiteEye.throughHairAlpha(), 1e-5f);
+        }
+    }
+
+    @Test void modelConfigStyleOverridesControlCategoryStockingOutlineBangsThroughHairAndEyeLit() {
+        var hsr = StylePackImporter.builtin("hsr").stylePack();
+        var cfg = new com.shiroha.mmdskin.config.ModelConfigData();
+        cfg.materialCategoryOverrides.put("0", "stocking");
+        cfg.materialCategoryOverrides.put("custom_ribbon", "neon");
+        cfg.stockingPreset = "sheer_white";
+        cfg.hairOutlineMode = "cool_slate";
+        cfg.faceOutlineScale = 1.5f;
+        cfg.bangsShadowMode = "off";
+        cfg.bangsShadowOffsetScale = 1.5f;
+        cfg.throughHairMode = "on";
+        cfg.throughHairAlphaOverride = 0.60f;
+        cfg.eyeLitScale = 1.2f;
+        cfg.normalizeInPlace();
+
+        var overriddenByIdx = hsr.resolveMaterial(0, "plain_cloth", cfg);
+        assertEquals("stocking", overriddenByIdx.category());
+        assertEquals(1.0f, overriddenByIdx.stockingWhiteHint(), 1e-5f);
+        assertEquals(0.35f, overriddenByIdx.stockingBaseOpacity(), 1e-5f);
+
+        var overriddenByName = hsr.resolveMaterial(9, "Custom_Ribbon", cfg);
+        assertEquals("neon", overriddenByName.category());
+
+        var hair = hsr.resolveMaterial(1, "Hair", cfg);
+        assertEquals("cool_slate", hair.outlineMode());
+        assertEquals(2, hair.outlineModeCode());
+        assertTrue(hair.outlineEnabled());
+
+        var face = hsr.resolveMaterial(2, "Face", cfg);
+        assertFalse(face.bangsShadow());
+        assertEquals(hsr.resolveMaterial(2, "Face").outlineWidthPx() * 1.5f, face.outlineWidthPx(), 1e-4f);
+        assertEquals(hsr.resolveMaterial(2, "Face").bangsShadowOffsetPx() * 1.5f, face.bangsShadowOffsetPx(), 1e-4f);
+
+        var eye = hsr.resolveMaterial(3, "Iris", cfg);
+        assertEquals(0.60f, eye.throughHairAlpha(), 1e-5f);
+        assertEquals(1.0f, eye.eyeAlwaysLit(), 1e-5f);
+
+        var sclera = hsr.resolveMaterial(4, "白目", cfg);
+        assertEquals(0.0f, sclera.throughHairAlpha(), 1e-5f);
+
+        // Verify remaining stocking presets + hair outline off + face outline 0
+        cfg.stockingPreset = "sheer_black_20d";
+        assertEquals(-1.0f, hsr.resolveMaterial(0, "stocking", cfg).stockingWhiteHint(), 1e-5f);
+        assertEquals(0.25f, hsr.resolveMaterial(0, "stocking", cfg).stockingBaseOpacity(), 1e-5f);
+
+        cfg.stockingPreset = "medium_black_40d";
+        assertEquals(0.48f, hsr.resolveMaterial(0, "stocking", cfg).stockingBaseOpacity(), 1e-5f);
+
+        cfg.stockingPreset = "opaque_80d";
+        assertEquals(0.76f, hsr.resolveMaterial(0, "stocking", cfg).stockingBaseOpacity(), 1e-5f);
+
+        cfg.stockingPreset = "off";
+        var stockingOff = hsr.resolveMaterial(0, "stocking", cfg);
+        assertEquals("cloth", stockingOff.category());
+        assertEquals(0.0f, stockingOff.stockingBaseOpacity(), 1e-5f);
+
+        cfg.hairOutlineMode = "off";
+        var hairOff = hsr.resolveMaterial(1, "Hair", cfg);
+        assertFalse(hairOff.outlineEnabled());
+        assertEquals(6, hairOff.outlineModeCode());
+
+        cfg.faceOutlineScale = 0.0f;
+        assertFalse(hsr.resolveMaterial(2, "Face", cfg).outlineEnabled());
+
+        cfg.throughHairMode = "off";
+        assertEquals(0.0f, hsr.resolveMaterial(3, "Iris", cfg).throughHairAlpha(), 1e-5f);
     }
 
     @Test void rejectsPathTraversalAndMissingOrUnsafeTextures() throws Exception {
@@ -302,6 +435,49 @@ class StylePackImporterTest {
         assertFalse(program.key().isEmpty());
     }
 
+    @Test void gameLightingIsExplicitAndBindsFaceHairAndDetails() throws Exception {
+        var legacy = StylePackImporter.parse(null, Path.of("old.stylepack.json"),
+                "{\"schema_version\":1,\"id\":\"old\",\"preset_family\":\"hsr\"}", "old");
+        assertEquals(0, legacy.stylePack().lightingModelCode());
+        assertEquals(0, StylePackImporter.builtin("mmd").stylePack().lightingModelCode());
+        int code = 0;
+        for (String key : List.of("genshin", "hsr", "zzz")) {
+            var pack = StylePackImporter.builtin(key).stylePack();
+            assertEquals(++code, pack.lightingModelCode());
+            assertEquals("face", pack.resolveMaterial(0, "颜2").category());
+            assertEquals("hair", pack.resolveMaterial(1, "髮+").category());
+            assertEquals("cloth", pack.resolveMaterial(2, "发饰").category());
+            assertEquals("metal", pack.resolveMaterial(3, "Armor").category());
+            assertFalse(pack.resolveMaterial(4, "眉睫").outlineEnabled());
+            assertFalse(pack.resolveMaterial(5, "Iris").outlineEnabled());
+            assertEquals(0f, pack.resolveMaterial(6, "眼镜").throughHairAlpha());
+            assertEquals(0f, pack.resolveMaterial(7, "眉睫").emissiveBoost());
+        }
+    }
+
+    @Test void embeddedPresetsKeepGlowSeparateFromTheShadowBoundary() {
+        var hsr = StylePackImporter.builtin("hsr").stylePack();
+        var zzz = StylePackImporter.builtin("zzz").stylePack();
+        var gi = StylePackImporter.builtin("genshin").stylePack();
+        assertEquals(0.13f, hsr.skinGlow());
+        assertEquals(0.065f, zzz.skinGlow());
+        assertEquals(0.085f, gi.skinGlow());
+        assertEquals("soft_clip", zzz.toneMapOp());
+        assertTrue(hsr.resolveMaterial(0, "Skin").transitionSoftness() < gi.resolveMaterial(0, "Skin").transitionSoftness());
+        assertTrue(gi.resolveMaterial(0, "Skin").transitionSoftness() < zzz.resolveMaterial(0, "Skin").transitionSoftness());
+        for (var pack : List.of(hsr, zzz, gi)) {
+            assertEquals(8, pack.resolveMaterial(0, "Silk L").categoryCode());
+            assertNotEquals(8, pack.resolveMaterial(1, "Silk scarf").categoryCode());
+            assertEquals("cloth", pack.resolveMaterial(2, "Milk pleats").category());
+            assertEquals(9, pack.resolveMaterial(3, "Neon trim").categoryCode());
+            assertEquals(9, pack.resolveMaterial(4, "自发光").categoryCode());
+            assertTrue(pack.resolveMaterial(5, "Iris").emissiveBoost() < 0.1f);
+            assertEquals(0.0f, pack.resolveMaterial(6, "Catchlight").emissiveBoost());
+        }
+        assertFalse(FxProgram.of(List.of(StylePackImporter.builtin("mmd"))).hasStyleGlow());
+        assertTrue(FxProgram.of(List.of(StylePackImporter.builtin("zzz"))).hasStyleGlow());
+    }
+
     @Test void runtimeResolvesBuiltinPresetsAndPerMaterialStyleOverrides() throws Exception {
         Path library = temporary.resolve("rt-lib");
         Path config = temporary.resolve("rt-cfg/effectpacks.json");
@@ -324,31 +500,31 @@ class StylePackImporterTest {
         }
     }
 
-    @Test void parsesHsrPresetWithStockingAndAnimeAcesFields() throws Exception {
+    @Test void parsesHsrPresetWithStockingAndSoftClipFields() throws Exception {
         FxEffect hsr = StylePackImporter.builtin("builtin:hsr");
         assertNotNull(hsr);
         FxEffect.StylePackData data = hsr.stylePack();
         assertNotNull(data);
-        assertEquals("anime_aces", data.toneMapOp());
+        assertEquals("soft_clip", data.toneMapOp());
         assertEquals("depth_offset", data.rimMode());
-        assertEquals(0.42f, data.rampCoolWarmMix(), 1e-4f);
+        assertEquals(0.31f, data.rampCoolWarmMix(), 1e-4f);
         assertEquals(0.28f, data.rimShadowIntensity(), 1e-4f);
-        assertEquals(0.55f, data.rimDepthFresnelSoftness(), 1e-4f);
+        assertEquals(1.15f, data.rimDepthFresnelSoftness(), 1e-4f);
 
         FxEffect.StylePackData.ResolvedMaterial stocking = data.resolveMaterial(0, "黑丝袜_stocking");
         assertEquals("stocking", stocking.category());
         assertEquals(8, stocking.categoryCode());
         assertEquals(2.5f, stocking.stockingPower(), 1e-4f);
-        assertEquals(0.62f, stocking.specularStepThreshold(), 1e-4f);
+        assertEquals(0.0f, stocking.specularStepThreshold(), 1e-4f);
 
         FxEffect.StylePackData.ResolvedMaterial eye = data.resolveMaterial(1, "Iris_眼瞳");
         assertEquals("eye", eye.category());
-        assertEquals(0.85f, eye.eyeAlwaysLit(), 1e-4f);
+        assertEquals(0.965f, eye.eyeAlwaysLit(), 1e-4f);
 
         FxEffect.StylePackData.ResolvedMaterial hair = data.resolveMaterial(2, "Hair_前发");
         assertEquals("hair", hair.category());
         assertTrue(hair.hairViewFlowSpecular());
-        assertTrue(hair.bangsShadow());
+        assertFalse(hair.bangsShadow());
 
         assertEquals("stocking", FxEffect.StylePackData.classifyCategory("leg_tights"));
         assertEquals("skin", FxEffect.StylePackData.classifyCategory("leg_skin"));

@@ -37,6 +37,7 @@ public class ModelSettingsApplicationService {
             normalized.heldPmxFile = "";
         }
         gateway.saveConfig(modelName, normalized);
+        com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.invalidateMaterialCacheIfActive();
         if (!Objects.equals(previous.mainPmxFile, normalized.mainPmxFile)
                 || !Objects.equals(previous.heldPmxFile, normalized.heldPmxFile)) {
             runtimeGateway.reloadModel(modelName);

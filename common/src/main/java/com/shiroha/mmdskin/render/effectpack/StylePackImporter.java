@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -24,10 +25,12 @@ public final class StylePackImporter {
     private static final Set<String> ALLOWED_TEX_EXTS = Set.of("png", "tga", "bmp", "jpg", "jpeg");
     private static final Set<String> PRESET_FAMILIES = Set.of("zzz", "hsr", "genshin", "mmd_classic", "pbr_anime", "custom");
     private static final Set<String> CHANNEL_PACKINGS = Set.of("standard_pmx", "hsr_ilm", "zzz_mask", "genshin_ilm");
-    private static final Set<String> CATEGORIES = Set.of("face", "eye", "hair", "skin", "cloth", "metal", "stocking", "transparent", "default");
+    private static final Set<String> CATEGORIES = Set.of("face", "eye", "hair", "skin", "cloth", "metal", "stocking", "neon", "transparent", "default");
     private static final Set<String> RIM_MODES = Set.of("fresnel", "depth_offset");
     private static final Set<String> SPECULAR_MODELS = Set.of("none", "angel_ring", "kajiya_kay");
-    private static final Set<String> TONEMAP_OPS = Set.of("none", "aces", "agx", "stylized_filmic", "anime_aces");
+    private static final Set<String> TONEMAP_OPS = Set.of("none", "aces", "agx", "stylized_filmic", "anime_aces", "soft_clip");
+    private static final Set<String> LIGHTING_MODELS = Set.of("classic", "genshin_ramp", "hsr_ramp", "zzz_studio");
+    private static final Set<String> OUTLINE_MODES = Set.of("auto", "warm_skin", "cool_slate", "dark_indigo", "albedo_match", "custom", "off");
 
     private StylePackImporter() { }
 
@@ -140,13 +143,25 @@ public final class StylePackImporter {
                 float[] stockingDarkTint = vec3Field(p, "stocking_dark_tint", new float[]{0.22f, 0.18f, 0.26f});
                 float[] stockingSheerTint = vec3Field(p, "stocking_sheer_tint", new float[]{0.95f, 0.84f, 0.80f});
                 float stockingPower = floatField(p, "stocking_power", 2.4f);
+                float[] profileOutlineTint = p.has("outline_tint") && !p.get("outline_tint").isJsonNull() ? vec3Field(p, "outline_tint", outlineTint) : null;
+                float[] bangsShadowTint = vec3Field(p, "bangs_shadow_tint", new float[]{0.86f, 0.72f, 0.72f});
+                float bangsShadowOffsetPx = floatField(p, "bangs_shadow_offset_px", 5.0f);
+                float throughHairAlpha = floatField(p, "through_hair_alpha", 0.0f);
+                float stockingBaseOpacity = floatField(p, "stocking_base_opacity", 0.42f);
+                float stockingEdgeBias = floatField(p, "stocking_edge_bias", 0.62f);
+                float stockingAnisoIntensity = floatField(p, "stocking_aniso_intensity", 0.0f);
+                float stockingAnisoPower = floatField(p, "stocking_aniso_power", 18.0f);
+                String outlineMode = enumField(p, "outline_mode", "auto", OUTLINE_MODES);
                 profiles.put(entry.getKey(), new FxEffect.StylePackData.MaterialProfile(
                         category, pSteps, pSoftness, pShadowTint, useSdf, sdfTex, sdfSoftness,
                         faceSphereNormalBlend, specularModel, angelRingIntensity, angelRingWidth, angelRingColor,
                         bangsShadow, emissiveBoost, skinSssIntensity, rimIntensityScale, outlineWidthScale,
                         metallicBoost, rampRow, softBandWeight, roughnessOverride, rimShadowScale,
                         specularStepThreshold, specularStepRoughness, hairViewFlowSpecular, eyeAlwaysLit,
-                        stockingDarkTint, stockingSheerTint, stockingPower
+                        stockingDarkTint, stockingSheerTint, stockingPower,
+                        profileOutlineTint, bangsShadowTint, bangsShadowOffsetPx, throughHairAlpha,
+                        stockingBaseOpacity, stockingEdgeBias, stockingAnisoIntensity, stockingAnisoPower,
+                        outlineMode
                 ));
             }
         }
@@ -180,6 +195,7 @@ public final class StylePackImporter {
                 version,
                 channelPacking,
                 presetFamily,
+                enumField(global, "lighting_model", "classic", LIGHTING_MODELS),
                 toonSteps,
                 transitionSoftness,
                 shadowTint,
@@ -205,6 +221,7 @@ public final class StylePackImporter {
                 vibrance,
                 bloomThreshold,
                 bloomIntensity,
+                floatField(global, "skin_glow", 0.0f),
                 face != null ? face.faceSphereNormalBlend() : 0.0f,
                 face != null && face.useSdf(),
                 face != null ? face.sdfSoftness() : 0.05f,
@@ -263,101 +280,37 @@ public final class StylePackImporter {
         String key = id.trim().toLowerCase(Locale.ROOT);
         if (key.startsWith("builtin:")) key = key.substring("builtin:".length());
         return switch (key) {
-            case "zzz", "zenless" -> builtinZzz();
-            case "hsr", "starrail" -> builtinHsr();
-            case "genshin", "gi" -> builtinGenshin();
+            case "zzz", "zenless" -> Builtins.ZZZ;
+            case "hsr", "starrail" -> Builtins.HSR;
+            case "genshin", "gi" -> Builtins.GENSHIN;
             case "mmd", "classic", "mmd_classic" -> builtinMmdClassic();
             default -> null;
         };
     }
 
     public static List<FxEffect> builtinPresets() {
-        return List.of(builtinZzz(), builtinHsr(), builtinGenshin(), builtinMmdClassic());
+        return List.of(Builtins.ZZZ, Builtins.HSR, Builtins.GENSHIN, builtinMmdClassic());
     }
 
-    private static FxEffect builtinZzz() {
-        var profiles = new LinkedHashMap<String, FxEffect.StylePackData.MaterialProfile>();
-        profiles.put("face", new FxEffect.StylePackData.MaterialProfile("face", 2, 0.05f, new float[]{0.82f, 0.78f, 0.92f}, true, null, 0.04f, 0.85f, "none", 0f, 0.2f, null, false, 0f, 0f, 0.65f, 0.85f, 0f, 0.12f));
-        profiles.put("eye", new FxEffect.StylePackData.MaterialProfile("eye", 2, 0.05f, null, false, null, 0.05f, 0f, "none", 0f, 0.2f, null, false, 0.35f, 0f, 0.2f, 0.35f, 0f, null));
-        profiles.put("hair", new FxEffect.StylePackData.MaterialProfile("hair", 2, 0.08f, null, false, null, 0.05f, 0f, "angel_ring", 0.58f, 0.16f, new float[]{0.96f, 0.98f, 1.0f}, true, 0f, 0f, 1.05f, 1.0f, 0f, 0.42f));
-        profiles.put("skin", new FxEffect.StylePackData.MaterialProfile("skin", 2, 0.07f, new float[]{0.84f, 0.76f, 0.88f}, false, null, 0.05f, 0f, "none", 0f, 0.2f, null, false, 0f, 0.22f, 0.85f, 0.9f, 0f, 0.25f));
-        profiles.put("cloth", new FxEffect.StylePackData.MaterialProfile("cloth", null, null, null, false, null, 0.05f, 0f, "none", 0f, 0.2f, null, false, 0f, 0f, 1.15f, 1.05f, 0f, 0.65f));
-        profiles.put("metal", new FxEffect.StylePackData.MaterialProfile("metal", 3, 0.05f, null, false, null, 0.05f, 0f, "none", 0f, 0.2f, null, false, 0f, 0f, 1.35f, 1.1f, 0.65f, 0.85f));
-        var data = new FxEffect.StylePackData(1, "builtin:zzz", "mmd-lite-core", "1.0.0", "zzz_mask", "zzz",
-                2, 0.07f, new float[]{0.72f, 0.68f, 0.90f}, 1.28f,
-                "depth_offset", 4.0f, 0.68f, new float[]{0.92f, 0.96f, 1.0f}, 0.45f,
-                true, 1.8f, 0.68f, new float[]{0.10f, 0.08f, 0.15f}, -0.02f,
-                "stylized_filmic", 1.06f, 1.18f, 0.85f, 0.25f,
-                0.85f, true, 0.04f, "angel_ring", 0.58f, 0.16f, new float[]{0.96f, 0.98f, 1.0f},
-                0.35f, 0.22f, null, null, profiles, List.of());
-        return new FxEffect("builtin:zzz", "绝区零风格 (ZZZ Urban NPR)", null, FxEffect.Kind.STYLE_PACK, Map.of(), 1f, FxEffect.IDENTITY,
-                List.of("内置预设：绝区零风格 (高对比赛璐珞 + 深度偏移边缘光 + 天使环)"), data);
+    // These texture-free presets are also embedded in mmd-stylepack. Parse once per class loader.
+    private static final class Builtins {
+        static final FxEffect ZZZ = loadBuiltin("zzz");
+        static final FxEffect HSR = loadBuiltin("hsr");
+        static final FxEffect GENSHIN = loadBuiltin("genshin");
     }
 
-    private static FxEffect builtinHsr() {
-        var profiles = new LinkedHashMap<String, FxEffect.StylePackData.MaterialProfile>();
-        profiles.put("face", new FxEffect.StylePackData.MaterialProfile(
-                "face", 3, 0.24f, new float[]{0.90f, 0.84f, 0.93f}, true, null, 0.08f, 0.82f,
-                "none", 0f, 0.2f, null, false, 0f, 0f, 0.55f, 0.8f, 0f, 0.12f,
-                0.25f, null, 0.5f, 0f, 0.15f, false, 0f,
-                new float[]{0.22f, 0.18f, 0.26f}, new float[]{0.95f, 0.84f, 0.80f}, 2.4f));
-        profiles.put("eye", new FxEffect.StylePackData.MaterialProfile(
-                "eye", 2, 0.12f, null, false, null, 0.05f, 0f,
-                "none", 0f, 0.2f, null, false, 0.28f, 0f, 0.2f, 0.3f, 0f, null,
-                0f, null, 0f, 0f, 0.15f, false, 0.85f,
-                new float[]{0.22f, 0.18f, 0.26f}, new float[]{0.95f, 0.84f, 0.80f}, 2.4f));
-        profiles.put("hair", new FxEffect.StylePackData.MaterialProfile(
-                "hair", 3, 0.20f, null, false, null, 0.05f, 0f,
-                "angel_ring", 0.62f, 0.24f, new float[]{1.0f, 0.97f, 0.95f}, true, 0f, 0f, 0.95f, 0.95f, 0f, 0.45f,
-                0f, null, 0.9f, 0f, 0.15f, true, 0f,
-                new float[]{0.22f, 0.18f, 0.26f}, new float[]{0.95f, 0.84f, 0.80f}, 2.4f));
-        profiles.put("skin", new FxEffect.StylePackData.MaterialProfile(
-                "skin", 3, 0.24f, new float[]{0.92f, 0.83f, 0.89f}, false, null, 0.05f, 0f,
-                "none", 0f, 0.2f, null, false, 0f, 0.40f, 0.75f, 0.85f, 0f, 0.25f,
-                0.35f, null, 0.8f, 0f, 0.15f, false, 0f,
-                new float[]{0.22f, 0.18f, 0.26f}, new float[]{0.95f, 0.84f, 0.80f}, 2.4f));
-        profiles.put("cloth", new FxEffect.StylePackData.MaterialProfile(
-                "cloth", null, null, null, false, null, 0.05f, 0f,
-                "none", 0f, 0.2f, null, false, 0f, 0f, 1.0f, 1.0f, 0f, 0.65f,
-                0f, null, 1.0f, 0.58f, 0.14f, false, 0f,
-                new float[]{0.22f, 0.18f, 0.26f}, new float[]{0.95f, 0.84f, 0.80f}, 2.4f));
-        profiles.put("metal", new FxEffect.StylePackData.MaterialProfile(
-                "metal", 4, 0.10f, null, false, null, 0.05f, 0f,
-                "none", 0f, 0.2f, null, false, 0f, 0f, 1.2f, 1.05f, 0.65f, 0.85f,
-                0f, null, 1.0f, 0.45f, 0.08f, false, 0f,
-                new float[]{0.22f, 0.18f, 0.26f}, new float[]{0.95f, 0.84f, 0.80f}, 2.4f));
-        profiles.put("stocking", new FxEffect.StylePackData.MaterialProfile(
-                "stocking", 3, 0.20f, null, false, null, 0.05f, 0f,
-                "none", 0f, 0.2f, null, false, 0f, 0f, 0.85f, 0.85f, 0f, 0.55f,
-                0f, null, 1.0f, 0.62f, 0.18f, false, 0f,
-                new float[]{0.18f, 0.14f, 0.22f}, new float[]{0.96f, 0.84f, 0.79f}, 2.5f));
-        var data = new FxEffect.StylePackData(1, "builtin:hsr", "mmd-lite-core", "1.0.0", "hsr_ilm", "hsr",
-                3, 0.22f, new float[]{0.82f, 0.78f, 0.93f}, new float[]{0.92f, 0.80f, 0.84f}, 0.42f, 1.14f,
-                0.55f, 0.28f, 2.6f, new float[]{0.68f, 0.62f, 0.78f},
-                "depth_offset", 3.4f, 0.42f, new float[]{0.98f, 0.96f, 1.0f}, 0.55f,
-                true, 1.15f, 0.72f, new float[]{0.18f, 0.12f, 0.16f}, 0.0f,
-                "anime_aces", 1.05f, 1.06f, 0.90f, 0.20f,
-                0.82f, true, 0.08f, "angel_ring", 0.62f, 0.24f, new float[]{1.0f, 0.97f, 0.95f},
-                0.28f, 0.40f, null, null, profiles, List.of());
-        return new FxEffect("builtin:hsr", "崩坏：星穹铁道风格 (HSR)", null, FxEffect.Kind.STYLE_PACK, Map.of(), 1f, FxEffect.IDENTITY,
-                List.of("内置预设：星穹铁道风格 (Cool/Warm Ramp + RimShadow + 丝袜 NoV + AnimeAces)"), data);
-    }
-
-    private static FxEffect builtinGenshin() {
-        var profiles = new LinkedHashMap<String, FxEffect.StylePackData.MaterialProfile>();
-        profiles.put("face", new FxEffect.StylePackData.MaterialProfile("face", 2, 0.14f, new float[]{0.92f, 0.84f, 0.88f}, true, null, 0.06f, 0.78f, "none", 0f, 0.2f, null, false, 0f, 0f, 0.6f, 0.85f, 0f, null));
-        profiles.put("eye", new FxEffect.StylePackData.MaterialProfile("eye", null, null, null, false, null, 0.05f, 0f, "none", 0f, 0.2f, null, false, 0.25f, 0f, 1.0f, 0.35f, 0f, null));
-        profiles.put("hair", new FxEffect.StylePackData.MaterialProfile("hair", null, null, null, false, null, 0.05f, 0f, "angel_ring", 0.48f, 0.20f, new float[]{1.0f, 0.99f, 0.95f}, true, 0f, 0f, 1.0f, 1.0f, 0f, null));
-        profiles.put("skin", new FxEffect.StylePackData.MaterialProfile("skin", null, null, new float[]{0.92f, 0.83f, 0.86f}, false, null, 0.05f, 0f, "none", 0f, 0.2f, null, false, 0f, 0.28f, 1.0f, 1.0f, 0f, null));
-        var data = new FxEffect.StylePackData(1, "builtin:genshin", "mmd-lite-core", "1.0.0", "genshin_ilm", "genshin",
-                2, 0.14f, new float[]{0.86f, 0.80f, 0.88f}, 1.15f,
-                "fresnel", 3.6f, 0.42f, new float[]{1.0f, 0.98f, 0.94f}, 0.60f,
-                true, 1.25f, 0.65f, new float[]{0.16f, 0.11f, 0.12f}, 0.0f,
-                "aces", 1.03f, 1.10f, 0.90f, 0.14f,
-                0.78f, true, 0.06f, "angel_ring", 0.48f, 0.20f, new float[]{1.0f, 0.99f, 0.95f},
-                0.25f, 0.28f, null, null, profiles, List.of());
-        return new FxEffect("builtin:genshin", "原神风格 (Genshin)", null, FxEffect.Kind.STYLE_PACK, Map.of(), 1f, FxEffect.IDENTITY,
-                List.of("内置预设：原神风格 (清透暖调 + 2 段赛璐珞 + 天使环)"), data);
+    private static FxEffect loadBuiltin(String name) {
+        String file = name + ".stylepack.json";
+        try (var stream = StylePackImporter.class.getResourceAsStream("/assets/mmdskin/stylepacks/" + file)) {
+            if (stream == null) throw new IOException("Missing built-in StylePack " + file);
+            String source = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            if (!referencedTextures(source).isEmpty()) {
+                throw new IOException("Built-in StylePacks must be self-contained");
+            }
+            return parse(null, Path.of(file), source, "builtin:" + name);
+        } catch (IOException e) {
+            throw new IllegalStateException("Invalid built-in StylePack " + file, e);
+        }
     }
 
     private static FxEffect builtinMmdClassic() {

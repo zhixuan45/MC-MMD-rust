@@ -19,6 +19,36 @@ class MaterialEffectCompositionTest {
         return new EffectPackRuntime(library, temporary.resolve("config.json"), Runnable::run, Runnable::run);
     }
 
+    @Test void materialCacheTracksSelectionCategoryAndReload() throws Exception {
+        var runtime = runtime();
+        var s = runtime.settings();
+        s.characters = "packB/warm.fx";
+        var world = com.shiroha.mmdskin.render.scene.RenderScene.WORLD;
+        try (var scope = runtime.enter(world, "hero")) {
+            var base = runtime.captureMaterial(0, "skin");
+            assertSame(base, runtime.captureMaterial(1, "hair"));
+            assertEquals(1, base.selection());
+        }
+        s.bind(false, "hero", 2, "eyes", "packA/gray.fx");
+        FxMaterialData previous;
+        try (var scope = runtime.enter(world, "hero")) {
+            previous = runtime.captureMaterial(0, "skin");
+            assertEquals(2, previous.selection());
+            assertEquals(1, runtime.captureMaterial(2, "eyes").selection());
+        }
+        runtime.reload();
+        try (var scope = runtime.enter(world, "hero")) {
+            assertNotSame(previous, runtime.captureMaterial(0, "skin"));
+        }
+        s.characters = "builtin:zzz";
+        try (var scope = runtime.enter(world, "hero")) {
+            var face = runtime.captureMaterial(0, "face");
+            assertSame(face, runtime.captureMaterial(0, "face"));
+            assertEquals("face", face.resolvedStyle().category());
+            assertEquals("hair", runtime.captureMaterial(0, "hair").resolvedStyle().category());
+        }
+    }
+
     @Test void bindsAcrossPacksAndSeparatesInheritedOffAndOverride() throws Exception {
         var runtime = runtime(); var settings = runtime.settings();
         settings.characters = "packA/gray.fx";

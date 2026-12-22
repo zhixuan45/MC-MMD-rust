@@ -11,6 +11,7 @@ public final class OutlineCoverage implements AutoCloseable {
     private static final long MAX_BYTES = 384L * 1024 * 1024;
     private static int framebuffer, color, depth, geometryVao, compositeVao, program;
     private static int width, height, depthFormat;
+    private static int validatedReadFbo, validatedWidth, validatedHeight, validatedFormat;
     private static boolean warned;
     private final OutlineGlState state = new OutlineGlState();
     private final int colorSlot;
@@ -144,7 +145,16 @@ public final class OutlineCoverage implements AutoCloseable {
         GL46C.glBindFramebuffer(GL46C.GL_READ_FRAMEBUFFER, state.drawFbo);
         int[] v = state.viewport;
         // 深度格式严格匹配，只对单采样缓冲使用 NEAREST 缩放。
-        if (!DepthAttachment.blit(v[0], v[1], v[0] + v[2], v[1] + v[3], 0, 0, width, height)) return false;
+        if (validatedReadFbo == state.drawFbo && validatedWidth == width
+                && validatedHeight == height && validatedFormat == depthFormat) {
+            DepthAttachment.blitUnchecked(v[0], v[1], v[0] + v[2], v[1] + v[3], 0, 0, width, height);
+        } else {
+            if (!DepthAttachment.blit(v[0], v[1], v[0] + v[2], v[1] + v[3], 0, 0, width, height)) return false;
+            validatedReadFbo = state.drawFbo;
+            validatedWidth = width;
+            validatedHeight = height;
+            validatedFormat = depthFormat;
+        }
         GL46C.glColorMaski(0, true, true, true, true);
         GL46C.glClearBufferfv(GL46C.GL_COLOR, 0, new float[]{0, 0, 0, 0});
         GL46C.glViewport(0, 0, width, height);
@@ -215,6 +225,7 @@ public final class OutlineCoverage implements AutoCloseable {
         if (color != 0) GL46C.glDeleteTextures(color);
         if (depth != 0) GL46C.glDeleteRenderbuffers(depth);
         framebuffer = color = depth = 0;
+        validatedReadFbo = validatedWidth = validatedHeight = validatedFormat = 0;
     }
 
     /** 必须在渲染线程释放；关闭选项与 shader 清理共用。 */

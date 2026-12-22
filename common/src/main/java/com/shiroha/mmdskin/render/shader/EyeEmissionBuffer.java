@@ -14,9 +14,23 @@ import java.nio.ByteOrder;
 /** 实例拥有的静态眼瞳属性；CPU/GPU 使用同一组原始顶点索引。 */
 public final class EyeEmissionBuffer implements AutoCloseable {
     private static final Logger logger = LogManager.getLogger();
+    private static final java.util.Map<Integer, Integer> EYE_MASK_LOCATIONS = new java.util.HashMap<>();
     private int buffer;
     private final long bytes;
     private int boundLocation = -1, previousDivisor;
+
+    public static void forget(int program) {
+        EYE_MASK_LOCATIONS.remove(program);
+    }
+
+    private static int eyeMaskLocation(int program) {
+        if (program <= 0) return -1;
+        Integer cached = EYE_MASK_LOCATIONS.get(program);
+        if (cached != null) return cached;
+        int location = GL46C.glGetAttribLocation(program, "EyeMask");
+        if (EYE_MASK_LOCATIONS.size() < 128) EYE_MASK_LOCATIONS.put(program, location);
+        return location;
+    }
 
     private EyeEmissionBuffer(int buffer, int vertexCount) {
         this.buffer = buffer;
@@ -67,7 +81,7 @@ public final class EyeEmissionBuffer implements AutoCloseable {
     }
 
     public void bind(int mainProgram) {
-        int location = GL46C.glGetAttribLocation(mainProgram, "EyeMask");
+        int location = eyeMaskLocation(mainProgram);
         if (location < 0) return;
         boundLocation = location;
         previousDivisor = GL46C.glGetVertexAttribi(location, GL46C.GL_VERTEX_ATTRIB_ARRAY_DIVISOR);
@@ -81,7 +95,7 @@ public final class EyeEmissionBuffer implements AutoCloseable {
     }
 
     public static void unbind(int mainProgram) {
-        int location = GL46C.glGetAttribLocation(mainProgram, "EyeMask");
+        int location = eyeMaskLocation(mainProgram);
         if (location >= 0) {
             GL46C.glDisableVertexAttribArray(location);
             GL46C.glVertexAttrib1f(location, 0.0f);

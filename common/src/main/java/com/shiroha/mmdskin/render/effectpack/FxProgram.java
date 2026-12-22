@@ -16,6 +16,11 @@ public record FxProgram(List<FxEffect> effects) {
     public boolean hasRay() { return effects.stream().anyMatch(e -> e.kind() == FxEffect.Kind.RAY_MATERIAL); }
     public boolean hasGlass() { return effects.stream().anyMatch(FxProgram::isGlass); }
     public boolean hasStylePack() { return effects.stream().anyMatch(e -> e.kind() == FxEffect.Kind.STYLE_PACK); }
+    public boolean hasStyleGlow() {
+        return effects.stream().anyMatch(e -> e.kind() == FxEffect.Kind.STYLE_PACK && e.stylePack() != null
+                && (e.stylePack().skinGlow() > 0.0f || e.stylePack().profiles().values().stream()
+                    .anyMatch(p -> "neon".equals(p.category()) && p.emissiveBoost() > 0.0f)));
+    }
     public boolean hasStyleRamp() {
         return effects.stream().anyMatch(e -> e.kind() == FxEffect.Kind.STYLE_PACK
                 && e.stylePack() != null && e.stylePack().rampTexture() != null);
@@ -28,6 +33,21 @@ public record FxProgram(List<FxEffect> effects) {
     public boolean hasStyleDepthRim() {
         return effects.stream().anyMatch(e -> e.kind() == FxEffect.Kind.STYLE_PACK
                 && e.stylePack() != null && "depth_offset".equals(e.stylePack().rimMode()));
+    }
+    public boolean hasStyleBangsShadow() {
+        return effects.stream().anyMatch(e -> e.kind() == FxEffect.Kind.STYLE_PACK
+                && e.stylePack() != null && e.stylePack().profiles().values().stream()
+                .anyMatch(FxEffect.StylePackData.MaterialProfile::bangsShadow));
+    }
+    public boolean hasStyleThroughHair() {
+        return effects.stream().anyMatch(e -> e.kind() == FxEffect.Kind.STYLE_PACK
+                && e.stylePack() != null && e.stylePack().profiles().values().stream()
+                .anyMatch(p -> p.throughHairAlpha() > 0.0f));
+    }
+    public boolean hasStyleOutline() {
+        return effects.stream().anyMatch(e -> e.kind() == FxEffect.Kind.STYLE_PACK
+                && e.stylePack() != null && e.stylePack().outlineEnabled()
+                && e.stylePack().outlineWidthPx() > 0.0f);
     }
     static boolean isGlass(FxEffect effect) {
         var model = effect == null ? null : effect.channels().get("CUSTOM_A");

@@ -35,12 +35,30 @@ public final class EffectPackRuntime {
     private FxPackLibrary.Scan scan = new FxPackLibrary.Scan(List.of(), List.of());
     private Map<String, FxEffect> effects = Map.of();
     private final Map<String, Integer> textures = new LinkedHashMap<>();
+    // 只缓存本轮资源加载得到的句柄。首次访问仍经 FxPaths 校验，重载后重新校验。
+    private record TextureKey(Path root, String file) {}
+    private record MaterialKey(String effectId, int selection, String model, int index, String name) {}
+    private record PaperDollKey(String characters, String characterModel, List<MaterialEffectRule> rules,
+                                boolean celDaylight, CelLook characterCel, CelLook dayCel, CelLook nightCel,
+                                int toonSteps, float transitionSoftnessScale, float outlineWidthScale,
+                                float rimIntensityScale, float exposureScale) {}
+    private final Map<TextureKey, Integer> textureHandles = new java.util.HashMap<>();
+    private final Map<MaterialKey, FxMaterialData> materialData = new java.util.HashMap<>();
+    private final Map<FxProgram, String> variantKeyCache = new java.util.HashMap<>();
+    private FxEffect cachedCurrent;
+    private FxEffect cachedWorld;
+    private List<MaterialEffectRule> cachedRules = List.of();
+    private FxProgram cachedProgram = FxProgram.EMPTY;
     private int texturePixels;
     private final Map<String, String> problems = new LinkedHashMap<>();
     private FxEffect current;
+    private CelLook celLook;
+    private final CelDaylight daylight = new CelDaylight();
     private List<MaterialEffectRule> materialRules = List.of();
     private FxProgram program = FxProgram.EMPTY;
     private boolean worldScene;
+    private String activeModel = "";
+    private com.shiroha.mmdskin.config.ModelConfigData activeModelConfig;
     private boolean scanning;
     private Consumer<Boolean> pendingReload;
 
@@ -75,9 +93,77 @@ public final class EffectPackRuntime {
         FxEffect found = effects.get(id);
         return found != null ? found : StylePackImporter.builtin(id);
     }
+    public CelLook celLook() { return celLook; }
+    public boolean requiresToon() { return celLook != null || enabled(); }
+    public boolean needsStyleOutline() {
+        return program.hasStyleOutline()
+                && (settings.styleOverrides == null || settings.styleOverrides.outlineWidthScale > 0.0f);
+    }
+    /** 只读预判指定场景是否会启用 Toon，不修改运行时作用域状态。 */
+    public boolean willRequireToon(RenderScene scene, String model) {
+        if (scene == null || scene.sceneType() == RenderScene.SceneType.ITEM || IRIS.isShadowPass()) {
+            return false;
+        }
+        boolean placed = scene.isPlacedScene();
+        boolean world = scene.isWorldScene();
+        String selector = placed ? settings.sceneModel : settings.characterModel;
+        boolean matches = EffectPackSettings.matches(selector, model);
+        if (matches) {
+            CelLook look = placed ? settings.sceneCel : daylight.character(settings);
+            if (look != null) return true;
+            FxEffect whole = effect(placed ? settings.scenes : settings.characters);
+            if (world) whole = deduplicateWorld(whole);
+            if (whole != null && whole.kind() != FxEffect.Kind.WORLD_GRAPH) return true;
+        }
+        for (var rule : settings.rules(placed, model)) {
+            FxEffect bound = effect(rule.effect());
+            if (world) bound = deduplicateWorld(bound);
+            if (bound != null && bound.kind() != FxEffect.Kind.WORLD_GRAPH) return true;
+        }
+        return false;
+    }
+    public Object paperDollCacheKey(String model) {
+        var ov = settings.styleOverrides;
+        return new PaperDollKey(
+                settings.characters,
+                settings.characterModel,
+                List.copyOf(settings.rules(false, model)),
+                settings.celDaylight,
+                settings.characterCel,
+                settings.dayCel,
+                settings.nightCel,
+                ov == null ? 0 : ov.toonSteps,
+                ov == null ? 1.0f : ov.transitionSoftnessScale,
+                ov == null ? 1.0f : ov.outlineWidthScale,
+                ov == null ? 1.0f : ov.rimIntensityScale,
+                ov == null ? 1.0f : ov.exposureScale);
+    }
     public FxEffect current() { return current; }
     public boolean enabled() { return program.enabled(); }
     public FxProgram program() { return program; }
+    public boolean needsStyleFullDepth() {
+        return program.hasStyleDepthRim() || needsStyleThroughHair();
+    }
+    public boolean needsStyleThroughHair() {
+        if (!program.hasStylePack()) return false;
+        if (activeModelConfig != null) {
+            if ("off".equals(activeModelConfig.throughHairMode)) return false;
+            if ("on".equals(activeModelConfig.throughHairMode) || activeModelConfig.throughHairAlphaOverride > 0.0f) return true;
+        }
+        return program.hasStyleThroughHair();
+    }
+    public boolean needsStyleHairDepth() {
+        if (!program.hasStylePack()) return false;
+        boolean bangs = program.hasStyleBangsShadow();
+        if (activeModelConfig != null) {
+            if ("on".equals(activeModelConfig.bangsShadowMode)) bangs = true;
+            else if ("off".equals(activeModelConfig.bangsShadowMode)) bangs = false;
+        }
+        return bangs || needsStyleThroughHair();
+    }
+    public static void invalidateMaterialCacheIfActive() {
+        if (instance != null) instance.materialData.clear();
+    }
     public FxEffect materialEffect(int index, String name) {
         FxEffect selected = current;
         for (MaterialEffectRule rule : materialRules) if (rule.matches(index, name)) { selected = effect(rule.effect()); break; }
@@ -150,23 +236,50 @@ public final class EffectPackRuntime {
     }
 
     public Scope enter(RenderScene scene, String model) {
-        Scope previous = new Scope(current, materialRules, program, worldScene);
+        Scope previous = new Scope(current, materialRules, program, worldScene, activeModel, activeModelConfig);
         current = null;
+        celLook = null;
         materialRules = List.of();
         program = FxProgram.EMPTY;
         worldScene = scene != null && scene.isWorldScene();
+        activeModel = model == null ? "" : model;
+        activeModelConfig = loadModelConfig(activeModel);
         if (scene != null && scene.sceneType() != RenderScene.SceneType.ITEM) {
             boolean placed = scene.isPlacedScene();
             String selector = placed ? settings.sceneModel : settings.characterModel;
-            if (EffectPackSettings.matches(selector, model)) current = effect(placed ? settings.scenes : settings.characters);
+            boolean matches = EffectPackSettings.matches(selector, model);
+            if (matches) current = effect(placed ? settings.scenes : settings.characters);
             materialRules = settings.rules(placed, model);
             current = deduplicateWorld(current);
-            var active = new java.util.ArrayList<FxEffect>();
-            active.add(current);
-            for (var rule : materialRules) active.add(deduplicateWorld(effect(rule.effect())));
-            if (!IRIS.isShadowPass()) program = FxProgram.of(active);
+            if (!IRIS.isShadowPass()) {
+                FxEffect activeWorld = worldScene ? world() : null;
+                if (cachedCurrent == current && cachedWorld == activeWorld
+                        && java.util.Objects.equals(cachedRules, materialRules)) {
+                    program = cachedProgram;
+                } else {
+                    var active = new java.util.ArrayList<FxEffect>(1 + materialRules.size());
+                    active.add(current);
+                    for (var rule : materialRules) active.add(deduplicateWorld(effect(rule.effect())));
+                    program = FxProgram.of(active);
+                    cachedCurrent = current;
+                    cachedWorld = activeWorld;
+                    cachedRules = materialRules.isEmpty() ? List.of() : List.copyOf(materialRules);
+                    cachedProgram = program;
+                }
+                if (matches) celLook = placed ? settings.sceneCel : daylight.character(settings);
+            }
         }
         return previous;
+    }
+
+    private static com.shiroha.mmdskin.config.ModelConfigData loadModelConfig(String model) {
+        if (model == null || model.isEmpty()) return null;
+        try {
+            return com.shiroha.mmdskin.config.ModelConfigManager.peekConfig(model);
+        } catch (RuntimeException ignored) {
+            // Headless unit tests may not initialize Minecraft game directories.
+            return null;
+        }
     }
 
     public boolean hasExternalAlpha() {
@@ -177,20 +290,34 @@ public final class EffectPackRuntime {
 
     public final class Scope implements AutoCloseable {
         private final FxEffect previous;
+        private final CelLook previousCel = celLook;
         private final List<MaterialEffectRule> previousRules;
         private final FxProgram previousProgram;
         private final boolean previousWorld;
-        private Scope(FxEffect previous, List<MaterialEffectRule> rules, FxProgram program, boolean world) {
+        private final String previousModel;
+        private final com.shiroha.mmdskin.config.ModelConfigData previousModelConfig;
+        private Scope(FxEffect previous, List<MaterialEffectRule> rules, FxProgram program, boolean world,
+                      String model, com.shiroha.mmdskin.config.ModelConfigData modelConfig) {
             this.previous = previous; previousRules = rules; previousProgram = program; previousWorld = world;
+            previousModel = model; previousModelConfig = modelConfig;
         }
-        @Override public void close() { current = previous; materialRules = previousRules; program = previousProgram; worldScene = previousWorld; }
+        @Override public void close() {
+            current = previous; celLook = previousCel; materialRules = previousRules; program = previousProgram;
+            worldScene = previousWorld; activeModel = previousModel; activeModelConfig = previousModelConfig;
+        }
     }
 
     public String colorFunction() {
         return program.colorFunction();
     }
     public String variantKey() {
-        return program.key();
+        if (!program.enabled()) return "";
+        String cached = variantKeyCache.get(program);
+        if (cached != null) return cached;
+        if (variantKeyCache.size() >= 64) variantKeyCache.clear();
+        String computed = program.key();
+        variantKeyCache.put(program, computed);
+        return computed;
     }
 
     public int texture(FxEffect effect, FxEffect.Channel channel) {
@@ -199,6 +326,15 @@ public final class EffectPackRuntime {
 
     public int texture(FxEffect effect, String relativeFile) {
         if (effect == null || effect.root() == null || relativeFile == null || relativeFile.isBlank()) return 0;
+        var key = new TextureKey(effect.root(), relativeFile);
+        Integer cached = textureHandles.get(key);
+        if (cached != null) return cached;
+        int id = loadTexture(effect, relativeFile);
+        if (textureHandles.size() < MAX_TEXTURE_ENTRIES * 4) textureHandles.put(key, id);
+        return id;
+    }
+
+    private int loadTexture(FxEffect effect, String relativeFile) {
         String path;
         try {
             path = FxPaths.resolve(effect.root(), effect.root(), relativeFile).toString();
@@ -225,12 +361,33 @@ public final class EffectPackRuntime {
         return id;
     }
 
+    FxMaterialData captureMaterial(int index, String name) {
+        FxEffect effect = materialEffect(index, name);
+        if (effect == null) return FxMaterialData.NONE;
+        int selection = program.selection(effect);
+        // 只有 StylePack 按部位分类。Ray 的实时 morph、透明度仍由 DrawMaterialCache 每次求值。
+        boolean classified = effect.kind() == FxEffect.Kind.STYLE_PACK;
+        var key = new MaterialKey(effect.id(), selection, classified ? activeModel : "", classified ? index : -1, classified ? name : "");
+        var cached = materialData.get(key);
+        if (cached != null && cached.effect() == effect) return cached;
+        var data = FxMaterialData.resolve(this, effect, selection, index, name, classified ? activeModelConfig : null);
+        if (data != FxMaterialData.NONE && materialData.size() < 4096) materialData.put(key, data);
+        return data;
+    }
+
     public void problem(String key, String message) {
         if (!message.equals(problems.put(key, message))) LogManager.getLogger().warn("[MMD FX] {}", message);
         while (problems.size() > 32) problems.remove(problems.keySet().iterator().next());
     }
     private void releaseTextures() {
         textures.forEach((path, id) -> { if (id > 0) TextureRepository.release(path); });
+        materialData.clear();
+        variantKeyCache.clear();
+        cachedCurrent = null;
+        cachedWorld = null;
+        cachedRules = List.of();
+        cachedProgram = FxProgram.EMPTY;
+        textureHandles.clear();
         textures.clear();
         texturePixels = 0;
     }

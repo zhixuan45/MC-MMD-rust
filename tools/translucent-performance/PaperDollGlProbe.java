@@ -106,6 +106,23 @@ public class PaperDollGlProbe {
             GL46C.glEnablei(GL46C.GL_BLEND,1); GL46C.glDisablei(GL46C.GL_BLEND,0);
             check(!cache.render("b",30,60_000_000,callback),"indexed blend fallback");
             GL46C.glEnablei(GL46C.GL_BLEND,0);
+            for (int format : new int[]{GL46C.GL_DEPTH24_STENCIL8, GL46C.GL_DEPTH32F_STENCIL8, GL46C.GL_DEPTH_COMPONENT32F}) {
+                boolean stencil = format != GL46C.GL_DEPTH_COMPONENT32F;
+                GL46C.glBindRenderbuffer(GL46C.GL_RENDERBUFFER, depth);
+                GL46C.glFramebufferRenderbuffer(GL46C.GL_FRAMEBUFFER, GL46C.GL_DEPTH_STENCIL_ATTACHMENT, GL46C.GL_RENDERBUFFER, 0);
+                GL46C.glRenderbufferStorage(GL46C.GL_RENDERBUFFER, format, 64, 64);
+                GL46C.glFramebufferRenderbuffer(GL46C.GL_FRAMEBUFFER,
+                        stencil ? GL46C.GL_DEPTH_STENCIL_ATTACHMENT : GL46C.GL_DEPTH_ATTACHMENT, GL46C.GL_RENDERBUFFER, depth);
+                background();
+                check(cache.render(format, 30, 80_000_000, () -> {
+                    var attachment = com.shiroha.mmdskin.render.gl.DepthAttachment.inspect();
+                    check(attachment != null && attachment.format() == format, "style scratch depth mismatch");
+                    draw();
+                }), "format switch");
+                same(reference, pixels());
+                depthUnchanged();
+                check(cache.vramBytes() == 48 * 48 * (format == GL46C.GL_DEPTH32F_STENCIL8 ? 12 : 8), "depth budget");
+            }
             cache.close(); check(cache.vramBytes()==0,"release");
         }
         check(GL46C.glGetError()==0,"GL error");

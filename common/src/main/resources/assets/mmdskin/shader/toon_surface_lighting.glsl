@@ -42,6 +42,7 @@ float toonFilteredTerrainShadow(vec3 p) {
 #ifdef TOON_MATERIAL_LIGHTING
 // 复用本片段照明，供 SPA 加色衰减，避免重复阴影采样。
 vec3 toonSurfaceIllumination = vec3(1.0);
+vec3 toonSurfaceKey = vec3(0.0);
 float toonSurfaceShadowMask = 0.0;
 #endif
 
@@ -180,6 +181,8 @@ vec3 shadeToonSurface(vec3 albedo, vec3 n, vec3 light, vec3 p, vec3 illumination
     float shadowMask = 1.0 - saturate(toonHasShadowVisibility ? toonDirectLightWeight : ramp);
 #ifdef TOON_MATERIAL_LIGHTING
     toonSurfaceShadowMask = shadowMask;
+    // Iris and generic environments can supply a different key than the vertex light.
+    toonSurfaceKey = light;
 #endif
     if (ToonTerrainShadowEnabled && toonHasShadowVisibility) {
         // The sun-facing band must not darken ambient-only surfaces along PMX normal seams.
@@ -282,4 +285,3 @@ vec3 applyGenericEnvironment(vec3 raw, vec3 n, vec3 p, vec3 fallbackDirection) {
     return shadeToonSurface(raw, n, light, p, tint * max(LightIntensity, 0.0),
             toonDiffuseRamp(saturate(dot(n, light))));
 }
-

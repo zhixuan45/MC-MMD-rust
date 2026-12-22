@@ -43,7 +43,9 @@ public class ModelSettingsScreen extends Screen {
         NONE,
         EYE,
         SCALE,
-        HELD_BLOCK
+        HELD_BLOCK,
+        FACE_OUTLINE,
+        EYE_LIT
     }
 
     private enum HoverTarget {
@@ -168,6 +170,34 @@ public class ModelSettingsScreen extends Screen {
         }
         if (layout.contentHit(layout.heldBlockSlider, mouseX, mouseY)) {
             activeSlider = ActiveSlider.HELD_BLOCK;
+            updateSliderValue(activeSlider, mouseX);
+            return true;
+        }
+        if (layout.contentHit(layout.styleStockingBtn, mouseX, mouseY)) {
+            config.stockingPreset = cycleOption(config.stockingPreset,
+                    "auto", "sheer_black_20d", "medium_black_40d", "opaque_80d", "sheer_white", "off");
+            return true;
+        }
+        if (layout.contentHit(layout.styleHairOutlineBtn, mouseX, mouseY)) {
+            config.hairOutlineMode = cycleOption(config.hairOutlineMode,
+                    "auto", "warm_skin", "cool_slate", "dark_indigo", "albedo_match", "off");
+            return true;
+        }
+        if (layout.contentHit(layout.styleBangsBtn, mouseX, mouseY)) {
+            config.bangsShadowMode = cycleOption(config.bangsShadowMode, "auto", "on", "off");
+            return true;
+        }
+        if (layout.contentHit(layout.styleThroughHairBtn, mouseX, mouseY)) {
+            config.throughHairMode = cycleOption(config.throughHairMode, "auto", "on", "off");
+            return true;
+        }
+        if (layout.contentHit(layout.styleFaceOutlineSlider, mouseX, mouseY)) {
+            activeSlider = ActiveSlider.FACE_OUTLINE;
+            updateSliderValue(activeSlider, mouseX);
+            return true;
+        }
+        if (layout.contentHit(layout.styleEyeLitSlider, mouseX, mouseY)) {
+            activeSlider = ActiveSlider.EYE_LIT;
             updateSliderValue(activeSlider, mouseX);
             return true;
         }
@@ -460,7 +490,27 @@ public class ModelSettingsScreen extends Screen {
                     mouseX,
                     ModelConfigData.MIN_HELD_ITEM_SCALE,
                     ModelConfigData.MAX_HELD_ITEM_SCALE);
+            return;
         }
+        if (slider == ActiveSlider.FACE_OUTLINE) {
+            config.faceOutlineScale = valueFromSlider(layout.styleFaceOutlineSlider, mouseX, 0.0f, 2.0f);
+            return;
+        }
+        if (slider == ActiveSlider.EYE_LIT) {
+            config.eyeLitScale = valueFromSlider(layout.styleEyeLitSlider, mouseX, 0.0f, 1.5f);
+        }
+    }
+
+    private static String cycleOption(String current, String... options) {
+        if (options.length == 0) return current;
+        int idx = 0;
+        for (int i = 0; i < options.length; i++) {
+            if (options[i].equals(current)) {
+                idx = i;
+                break;
+            }
+        }
+        return options[(idx + 1) % options.length];
     }
 
     private float valueFromSlider(UiRect sliderRect, double mouseX, float min, float max) {
@@ -594,6 +644,36 @@ public class ModelSettingsScreen extends Screen {
                 layout.tailCard.x + 4, layout.tailMovementToggle.y, TranslucentTrayChrome.BODY_TEXT, false);
         drawFallbackToggle(guiGraphics, layout.tailMovementToggle, config.tailMovementBoostEnabled,
                 hoveredTarget == HoverTarget.TAIL_MOVEMENT_BOOST);
+
+        drawFallbackCard(guiGraphics, layout.styleCard, Component.translatable("gui.mmdskin.model_settings.style").getString());
+        drawFallbackButton(guiGraphics, layout.styleStockingBtn,
+                font.plainSubstrByWidth(Component.translatable("gui.mmdskin.model_settings.style.stocking",
+                        Component.translatable("gui.mmdskin.model_settings.style.stocking." + config.stockingPreset).getString()).getString(),
+                        layout.styleStockingBtn.w - 6),
+                layout.contentHit(layout.styleStockingBtn, hoverMouseX, hoverMouseY));
+        drawFallbackButton(guiGraphics, layout.styleHairOutlineBtn,
+                font.plainSubstrByWidth(Component.translatable("gui.mmdskin.model_settings.style.hair_outline",
+                        Component.translatable("gui.mmdskin.model_settings.style.outline." + config.hairOutlineMode).getString()).getString(),
+                        layout.styleHairOutlineBtn.w - 6),
+                layout.contentHit(layout.styleHairOutlineBtn, hoverMouseX, hoverMouseY));
+        drawFallbackButton(guiGraphics, layout.styleBangsBtn,
+                font.plainSubstrByWidth(Component.translatable("gui.mmdskin.model_settings.style.bangs",
+                        Component.translatable("gui.mmdskin.model_settings.style.toggle." + config.bangsShadowMode).getString()).getString(),
+                        layout.styleBangsBtn.w - 6),
+                layout.contentHit(layout.styleBangsBtn, hoverMouseX, hoverMouseY));
+        drawFallbackButton(guiGraphics, layout.styleThroughHairBtn,
+                font.plainSubstrByWidth(Component.translatable("gui.mmdskin.model_settings.style.through_hair",
+                        Component.translatable("gui.mmdskin.model_settings.style.toggle." + config.throughHairMode).getString()).getString(),
+                        layout.styleThroughHairBtn.w - 6),
+                layout.contentHit(layout.styleThroughHairBtn, hoverMouseX, hoverMouseY));
+        drawFallbackSlider(guiGraphics, layout.styleFaceOutlineSlider,
+                Component.translatable("gui.mmdskin.model_settings.style.face_outline_scale",
+                        String.format(java.util.Locale.ROOT, "%.2f", config.faceOutlineScale)).getString(),
+                normalized(config.faceOutlineScale, 0.0f, 2.0f));
+        drawFallbackSlider(guiGraphics, layout.styleEyeLitSlider,
+                Component.translatable("gui.mmdskin.model_settings.style.eye_lit_scale",
+                        String.format(java.util.Locale.ROOT, "%.2f", config.eyeLitScale)).getString(),
+                normalized(config.eyeLitScale, 0.0f, 1.5f));
 
         drawFallbackCard(guiGraphics, layout.quickCard, Component.translatable("gui.mmdskin.model_settings.quick_bind").getString());
         for (int i = 0; i < quickSlotBindings.size() && i < layout.quickSlotButtons.length; i++) {

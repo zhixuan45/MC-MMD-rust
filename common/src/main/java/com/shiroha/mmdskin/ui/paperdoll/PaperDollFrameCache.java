@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.ui.paperdoll;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferUploader;
+import com.shiroha.mmdskin.render.gl.DepthAttachment;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
 import com.shiroha.mmdskin.render.shader.ShaderCompiler;
 import org.apache.logging.log4j.LogManager;
@@ -11,7 +12,7 @@ import org.lwjgl.opengl.GL46C;
 public final class PaperDollFrameCache implements AutoCloseable {
     private static final long MAX_BYTES = 128L * 1024 * 1024;
     private final PaperDollRefreshClock clock = new PaperDollRefreshClock();
-    private int framebuffer, color, depth, program, vao, width, height;
+    private int framebuffer, color, depth, program, vao, width, height, depthFormat;
     private boolean failed;
 
     public void invalidate() { clock.invalidate(); }
@@ -28,8 +29,15 @@ public final class PaperDollFrameCache implements AutoCloseable {
         int w = target.viewport[2], h = target.viewport[3];
         int max = Math.min(GL46C.glGetInteger(GL46C.GL_MAX_TEXTURE_SIZE), GL46C.glGetInteger(GL46C.GL_MAX_RENDERBUFFER_SIZE));
         if (w <= 0 || h <= 0 || w > max || h > max || (long) w * h * 8 > MAX_BYTES) return false;
-        try {
-            allocate(w, h);
+        boolean refresh = framebuffer == 0 || w != width || h != height || clock.due(key, fps, now);
+        if (refresh) try {
+            // StyleDepthPass and SkinGlowPass share scratch targets between the world and the HUD.
+            // A fixed D24 cache would evict both sets of targets on each D24S8 world/HUD switch.
+            DepthAttachment source = DepthAttachment.inspect();
+            int format = source == null || source.format() == 0 || source.depthBits() < 24
+                    ? GL46C.GL_DEPTH_COMPONENT24 : source.format();
+            if ((long) w * h * bytesPerPixel(format) > MAX_BYTES) return false;
+            allocate(w, h, format);
         } catch (RuntimeException e) {
             close();
             failed = true;
@@ -38,7 +46,6 @@ public final class PaperDollFrameCache implements AutoCloseable {
         } finally {
             target.restore();
         }
-        boolean refresh = clock.due(key, fps, now);
         RenderPerformanceProfiler profiler = RenderPerformanceProfiler.get();
         if (refresh) {
             long timer = profiler.startTimer();
@@ -115,7 +122,11 @@ public final class PaperDollFrameCache implements AutoCloseable {
         return true;
     }
 
-    private void allocate(int w, int h) {
+    private static int bytesPerPixel(int format) {
+        return format == GL46C.GL_DEPTH32F_STENCIL8 ? 12 : 8;
+    }
+
+    private void allocate(int w, int h, int format) {
         if (program == 0) {
             program = ShaderCompiler.compileRenderProgram("""
                     #version 330 core
@@ -133,13 +144,15 @@ public final class PaperDollFrameCache implements AutoCloseable {
             if (program == 0) throw new IllegalStateException("纸娃娃缓存合成程序编译失败");
             vao = GL46C.glGenVertexArrays();
         }
-        if (framebuffer != 0 && width == w && height == h) return;
+        if (framebuffer != 0 && width == w && height == h && depthFormat == format) return;
         deleteAttachments();
         clock.invalidate();
         // Allocation uses raw GL and restores bindings before any Blaze3D rendering runs.
         int texture = GL46C.glGetInteger(GL46C.GL_TEXTURE_BINDING_2D);
         int renderbuffer = GL46C.glGetInteger(GL46C.GL_RENDERBUFFER_BINDING);
+        int unpack = GL46C.glGetInteger(GL46C.GL_PIXEL_UNPACK_BUFFER_BINDING);
         try {
+            GL46C.glBindBuffer(GL46C.GL_PIXEL_UNPACK_BUFFER, 0);
             framebuffer = GL46C.glGenFramebuffers();
             color = GL46C.glGenTextures();
             depth = GL46C.glGenRenderbuffers();
@@ -148,15 +161,19 @@ public final class PaperDollFrameCache implements AutoCloseable {
             GL46C.glTexParameteri(GL46C.GL_TEXTURE_2D, GL46C.GL_TEXTURE_MIN_FILTER, GL46C.GL_NEAREST);
             GL46C.glTexParameteri(GL46C.GL_TEXTURE_2D, GL46C.GL_TEXTURE_MAG_FILTER, GL46C.GL_NEAREST);
             GL46C.glBindRenderbuffer(GL46C.GL_RENDERBUFFER, depth);
-            GL46C.glRenderbufferStorage(GL46C.GL_RENDERBUFFER, GL46C.GL_DEPTH_COMPONENT24, w, h);
+            GL46C.glRenderbufferStorage(GL46C.GL_RENDERBUFFER, format, w, h);
             GL46C.glBindFramebuffer(GL46C.GL_FRAMEBUFFER, framebuffer);
             GL46C.glFramebufferTexture2D(GL46C.GL_FRAMEBUFFER, GL46C.GL_COLOR_ATTACHMENT0, GL46C.GL_TEXTURE_2D, color, 0);
-            GL46C.glFramebufferRenderbuffer(GL46C.GL_FRAMEBUFFER, GL46C.GL_DEPTH_ATTACHMENT, GL46C.GL_RENDERBUFFER, depth);
+            boolean stencil = format == GL46C.GL_DEPTH24_STENCIL8 || format == GL46C.GL_DEPTH32F_STENCIL8;
+            GL46C.glFramebufferRenderbuffer(GL46C.GL_FRAMEBUFFER,
+                    stencil ? GL46C.GL_DEPTH_STENCIL_ATTACHMENT : GL46C.GL_DEPTH_ATTACHMENT,
+                    GL46C.GL_RENDERBUFFER, depth);
             GL46C.glDrawBuffer(GL46C.GL_COLOR_ATTACHMENT0);
             if (GL46C.glCheckFramebufferStatus(GL46C.GL_FRAMEBUFFER) != GL46C.GL_FRAMEBUFFER_COMPLETE)
                 throw new IllegalStateException("纸娃娃缓存 FBO 不完整");
-            width = w; height = h;
+            width = w; height = h; depthFormat = format;
         } finally {
+            GL46C.glBindBuffer(GL46C.GL_PIXEL_UNPACK_BUFFER, unpack);
             GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, texture);
             GL46C.glBindRenderbuffer(GL46C.GL_RENDERBUFFER, renderbuffer);
         }
@@ -204,12 +221,12 @@ public final class PaperDollFrameCache implements AutoCloseable {
         }
     }
 
-    public long vramBytes() { return (long) width * height * 8; }
+    public long vramBytes() { return (long) width * height * bytesPerPixel(depthFormat); }
     private void deleteAttachments() {
         if (framebuffer != 0) GL46C.glDeleteFramebuffers(framebuffer);
         if (color != 0) GL46C.glDeleteTextures(color);
         if (depth != 0) GL46C.glDeleteRenderbuffers(depth);
-        framebuffer = color = depth = width = height = 0;
+        framebuffer = color = depth = width = height = depthFormat = 0;
     }
     @Override public void close() {
         clock.invalidate(); deleteAttachments();

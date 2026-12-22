@@ -82,4 +82,10 @@ public record DepthAttachment(int objectType, int objectId, int rawFormat, int f
                 GL46C.GL_DEPTH_BUFFER_BIT, GL46C.GL_NEAREST);
         return GL46C.glGetError() == GL46C.GL_NO_ERROR;
     }
+
+    /** 已验证过同一 (readFbo, size, format) 组合后的快速深度 blit，避免每帧 glGetError 驱动同步。 */
+    public static void blitUnchecked(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1) {
+        GL46C.glBlitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1,
+                GL46C.GL_DEPTH_BUFFER_BIT, GL46C.GL_NEAREST);
+    }
 }

@@ -16,6 +16,19 @@ public final class EffectPackSettings {
     public String characters = "";
     public String scenes = "";
     public String world = "";
+    public CelLook characterCel;
+    public CelLook sceneCel;
+    public boolean celDaylight;
+    public CelLook dayCel;
+    public CelLook nightCel;
+
+    public void setCelDaylight(boolean enabled) {
+        if (enabled) {
+            if (dayCel == null) dayCel = characterCel != null ? characterCel : CelLook.of("warm");
+            if (nightCel == null) nightCel = CelLook.of("cool_rim");
+        }
+        celDaylight = enabled;
+    }
     public String characterModel = "*";
     public String sceneModel = "*";
     public Map<String, List<MaterialEffectRule>> characterMaterials = new LinkedHashMap<>();
@@ -56,6 +69,11 @@ public final class EffectPackSettings {
         result.sceneMaterials = cleanRules(result.sceneMaterials);
         if (result.styleOverrides == null) result.styleOverrides = new StyleOverrides();
         result.styleOverrides.sanitize();
+        result.characterCel = CelLook.validOrOff(result.characterCel);
+        result.sceneCel = CelLook.validOrOff(result.sceneCel);
+        result.dayCel = CelLook.validOrOff(result.dayCel);
+        result.nightCel = CelLook.validOrOff(result.nightCel);
+        result.setCelDaylight(result.celDaylight);
         return result;
     }
 

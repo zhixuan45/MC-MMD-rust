@@ -19,6 +19,7 @@ public final class ToonTransparencyLayers implements AutoCloseable {
     private static final int[] LAYER_QUERIES = new int[MAX_LAYERS];
     private static int opaqueDepthTexture;
     private static int framebuffer, poolWidth, poolHeight, poolFormat, poolCount;
+    private static int validatedReadFbo, validatedWidth, validatedHeight, validatedFormat;
     private static boolean warned;
 
     private final int program, modeLocation, depthLocation, coverageLocation, previousLocation;
@@ -88,15 +89,24 @@ public final class ToonTransparencyLayers implements AutoCloseable {
                     Math.min(MAX_LAYERS, (MAX_BYTES / pixels - bytesPerPixel(target.format)) / Float.BYTES));
             if (layers < 1) { diagnostic.publish(BUDGET_EXHAUSTED, 0); return null; }
             if (!allocate(target, layers)) { diagnostic.publish(POOL_FORMAT_CONFLICT, 0); return null; }
-            // Validate with one pixel before ACTIVE; copy the full depth after the opaque pass.
-            GL46C.glBindFramebuffer(GL46C.GL_DRAW_FRAMEBUFFER, framebuffer);
-            GL46C.glBindFramebuffer(GL46C.GL_READ_FRAMEBUFFER, state.drawFbo);
-            GL46C.glDisable(GL46C.GL_SCISSOR_TEST);
+            // Validate once per (drawFbo, viewport size, format); skip repeated 1px glGetError probes.
             int[] v = state.viewport;
-            if (!DepthAttachment.blit(v[0], v[1], v[0] + 1, v[1] + 1,
-                    v[0], v[1], v[0] + 1, v[1] + 1)) {
-                diagnostic.publish(DEPTH_COPY_FAILED, 0);
-                return null;
+            boolean alreadyValidated = validatedReadFbo == state.drawFbo
+                    && validatedWidth == v[2] && validatedHeight == v[3]
+                    && validatedFormat == target.format;
+            if (!alreadyValidated) {
+                GL46C.glBindFramebuffer(GL46C.GL_DRAW_FRAMEBUFFER, framebuffer);
+                GL46C.glBindFramebuffer(GL46C.GL_READ_FRAMEBUFFER, state.drawFbo);
+                GL46C.glDisable(GL46C.GL_SCISSOR_TEST);
+                if (!DepthAttachment.blit(v[0], v[1], v[0] + 1, v[1] + 1,
+                        v[0], v[1], v[0] + 1, v[1] + 1)) {
+                    diagnostic.publish(DEPTH_COPY_FAILED, 0);
+                    return null;
+                }
+                validatedReadFbo = state.drawFbo;
+                validatedWidth = v[2];
+                validatedHeight = v[3];
+                validatedFormat = target.format;
             }
             state.close();
             scope = new ToonTransparencyLayers(program, mode, depth, coverage, previous,
@@ -153,15 +163,25 @@ public final class ToonTransparencyLayers implements AutoCloseable {
         GL46C.glFramebufferTexture2D(GL46C.GL_DRAW_FRAMEBUFFER, GL46C.GL_COLOR_ATTACHMENT0,
                 GL46C.GL_TEXTURE_2D, DEPTH_TEXTURES[layer], 0);
         GL46C.glDrawBuffer(GL46C.GL_COLOR_ATTACHMENT0);
-        if (GL46C.glCheckFramebufferStatus(GL46C.GL_DRAW_FRAMEBUFFER) != GL46C.GL_FRAMEBUFFER_COMPLETE)
-            throw new IllegalStateException("深度层附件不完整");
         GL46C.glBindFramebuffer(GL46C.GL_READ_FRAMEBUFFER, state.drawFbo);
         GL46C.glDisable(GL46C.GL_SCISSOR_TEST);
         int x = state.viewport[0], y = state.viewport[1];
         // begin() validates compatibility, but the model's opaque pass runs afterwards.
-        if (layer == 0 && !DepthAttachment.blit(x, y, x + state.viewport[2], y + state.viewport[3],
-                x, y, x + state.viewport[2], y + state.viewport[3]))
-            throw new IllegalStateException("透明分层深度复制失败");
+        if (layer == 0) {
+            if (validatedReadFbo == state.drawFbo && validatedWidth == state.viewport[2]
+                    && validatedHeight == state.viewport[3] && validatedFormat == poolFormat) {
+                DepthAttachment.blitUnchecked(x, y, x + state.viewport[2], y + state.viewport[3],
+                        x, y, x + state.viewport[2], y + state.viewport[3]);
+            } else {
+                if (!DepthAttachment.blit(x, y, x + state.viewport[2], y + state.viewport[3],
+                        x, y, x + state.viewport[2], y + state.viewport[3]))
+                    throw new IllegalStateException("透明分层深度复制失败");
+                validatedReadFbo = state.drawFbo;
+                validatedWidth = state.viewport[2];
+                validatedHeight = state.viewport[3];
+                validatedFormat = poolFormat;
+            }
+        }
         GL46C.glBindFramebuffer(GL46C.GL_DRAW_FRAMEBUFFER, framebuffer);
         GL46C.glColorMaski(0, true, true, true, true);
         GL46C.glEnablei(GL46C.GL_BLEND, 0);
@@ -351,6 +371,7 @@ public final class ToonTransparencyLayers implements AutoCloseable {
         java.util.Arrays.fill(DEPTH_TEXTURES, 0);
         java.util.Arrays.fill(LAYER_QUERIES, 0);
         framebuffer = poolWidth = poolHeight = poolFormat = poolCount = 0;
+        validatedReadFbo = validatedWidth = validatedHeight = validatedFormat = 0;
     }
 
     private static boolean activeQuery(int target) {
@@ -365,30 +386,8 @@ public final class ToonTransparencyLayers implements AutoCloseable {
     }
 
     private static int[] freeTextureUnits(int program, int depthLocation, int coverageLocation) {
-        int limit = GL46C.glGetInteger(GL46C.GL_MAX_TEXTURE_IMAGE_UNITS);
-        boolean[] occupied = new boolean[limit];
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            IntBuffer size = stack.mallocInt(1), type = stack.mallocInt(1);
-            int active = GL46C.glGetProgrami(program, GL46C.GL_ACTIVE_UNIFORMS);
-            for (int i = 0; i < active; i++) {
-                String name = GL46C.glGetActiveUniform(program, i, size, type);
-                if (!isSampler(type.get(0)) || name == null) continue;
-                for (int element = 0; element < Math.max(1, size.get(0)); element++) {
-                    String entry = size.get(0) > 1 ? name.replace("[0]", "[" + element + "]") : name;
-                    int location = GL46C.glGetUniformLocation(program, entry);
-                    if (location < 0 || location == depthLocation || location == coverageLocation) continue;
-                    int unit = GL46C.glGetUniformi(program, location);
-                    if (unit < 0 || unit >= limit) return null;
-                    occupied[unit] = true;
-                }
-            }
-        }
-        int first = -1, second = -1;
-        for (int i = limit - 1; i >= 0; i--) {
-            if (occupied[i]) continue;
-            if (first < 0) first = i; else { second = i; break; }
-        }
-        return second < 0 ? null : new int[] { first, second };
+        int[] units = ProgramSamplerLayout.freeUnits(program, 0, 2, depthLocation, coverageLocation);
+        return units.length == 2 ? units : null;
     }
 
     private static boolean isSampler(int type) {

@@ -4,6 +4,52 @@ import org.lwjgl.opengl.GL46C;
 
 /** 给 Toon uniform 或原版/Iris 顶点颜色传递每个 draw 的材质，退出时恢复 GL 状态。 */
 final class MaterialShaderBinding implements AutoCloseable {
+    private static final java.util.Map<Integer, Locations> CACHE = new java.util.HashMap<>();
+
+    private record Locations(
+            int materialColor,
+            int materialSpecular,
+            int materialPower,
+            int fxMaterialPower,
+            int fxAmbient,
+            int fxSpecular,
+            int alphaPass,
+            int hairMaterial,
+            int skinMaterial,
+            int disableTransparency,
+            int colorModulator,
+            int[] attributes
+    ) {}
+
+    static void forget(int program) {
+        CACHE.remove(program);
+    }
+
+    private static Locations locationsFor(int program) {
+        Locations cached = CACHE.get(program);
+        if (cached != null) return cached;
+        int materialColor = GL46C.glGetUniformLocation(program, "MaterialColor");
+        int materialSpecular = GL46C.glGetUniformLocation(program, "MaterialSpecular");
+        int materialPower = GL46C.glGetUniformLocation(program, "MaterialSpecularPower");
+        int fxMaterialPower = GL46C.glGetUniformLocation(program, "FxMaterialPower");
+        int fxAmbient = GL46C.glGetUniformLocation(program, "FxMaterialAmbient");
+        int fxSpecular = GL46C.glGetUniformLocation(program, "FxMaterialSpecular");
+        int alphaPass = GL46C.glGetUniformLocation(program, "AlphaPass");
+        int hairMaterial = GL46C.glGetUniformLocation(program, "HairMaterial");
+        int skinMaterial = GL46C.glGetUniformLocation(program, "SkinMaterial");
+        int opaque = GL46C.glGetUniformLocation(program, "DisableTransparency");
+        int modulator = GL46C.glGetUniformLocation(program, "ColorModulator");
+        int colorModulator = modulator >= 0 ? modulator : GL46C.glGetUniformLocation(program, "iris_ColorModulator");
+        int color = GL46C.glGetAttribLocation(program, "Color");
+        int irisColor = GL46C.glGetAttribLocation(program, "iris_Color");
+        int[] attributes = materialColor >= 0 ? new int[0]
+                : color == irisColor ? new int[] {color} : new int[] {color, irisColor};
+        Locations created = new Locations(materialColor, materialSpecular, materialPower, fxMaterialPower,
+                fxAmbient, fxSpecular, alphaPass, hairMaterial, skinMaterial, opaque, colorModulator, attributes);
+        if (program > 0 && CACHE.size() < 128) CACHE.put(program, created);
+        return created;
+    }
+
     private final int materialColor;
     private final int materialSpecular;
     private final int materialPower;
@@ -30,25 +76,22 @@ final class MaterialShaderBinding implements AutoCloseable {
 
     MaterialShaderBinding() {
         int program = GL46C.glGetInteger(GL46C.GL_CURRENT_PROGRAM);
-        materialColor = GL46C.glGetUniformLocation(program, "MaterialColor");
-        materialSpecular = GL46C.glGetUniformLocation(program, "MaterialSpecular");
-        materialPower = GL46C.glGetUniformLocation(program, "MaterialSpecularPower");
-        fxMaterialPower = GL46C.glGetUniformLocation(program, "FxMaterialPower");
-        fxAmbient = GL46C.glGetUniformLocation(program, "FxMaterialAmbient");
-        fxSpecular = GL46C.glGetUniformLocation(program, "FxMaterialSpecular");
-        alphaPass = GL46C.glGetUniformLocation(program, "AlphaPass");
-        hairMaterial = GL46C.glGetUniformLocation(program, "HairMaterial");
-        skinMaterial = GL46C.glGetUniformLocation(program, "SkinMaterial");
-        int opaque = GL46C.glGetUniformLocation(program, "DisableTransparency");
+        Locations loc = locationsFor(program);
+        materialColor = loc.materialColor;
+        materialSpecular = loc.materialSpecular;
+        materialPower = loc.materialPower;
+        fxMaterialPower = loc.fxMaterialPower;
+        fxAmbient = loc.fxAmbient;
+        fxSpecular = loc.fxSpecular;
+        alphaPass = loc.alphaPass;
+        hairMaterial = loc.hairMaterial;
+        skinMaterial = loc.skinMaterial;
+        int opaque = loc.disableTransparency;
         toon = materialColor >= 0 && opaque >= 0;
-        disableTransparency = materialColor >= 0 && opaque >= 0 && GL46C.glGetUniformi(program, opaque) != 0;
-        int modulator = GL46C.glGetUniformLocation(program, "ColorModulator");
-        colorModulator = modulator >= 0 ? modulator : GL46C.glGetUniformLocation(program, "iris_ColorModulator");
+        disableTransparency = toon && GL46C.glGetUniformi(program, opaque) != 0;
+        colorModulator = loc.colorModulator;
         if (colorModulator >= 0) GL46C.glGetUniformfv(program, colorModulator, previousModulator);
-        int color = GL46C.glGetAttribLocation(program, "Color");
-        int irisColor = GL46C.glGetAttribLocation(program, "iris_Color");
-        attributes = materialColor >= 0 ? new int[0]
-                : color == irisColor ? new int[] {color} : new int[] {color, irisColor};
+        attributes = loc.attributes;
         enabled = new boolean[attributes.length];
         previousColors = new float[attributes.length][4];
         for (int i = 0; i < attributes.length; i++) {

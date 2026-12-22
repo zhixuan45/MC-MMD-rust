@@ -10,6 +10,9 @@ import org.apache.logging.log4j.Logger;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -63,7 +66,25 @@ public class ModelConfigData {
     public float heldPmxRotY = 0.0f;
     public float heldPmxRotZ = 0.0f;
 
+    public static final Set<String> STYLE_CATEGORIES = Set.of(
+            "face", "eye", "hair", "skin", "stocking", "cloth", "metal", "neon", "transparent", "default");
+    public static final Set<String> STOCKING_PRESETS = Set.of(
+            "auto", "sheer_black_20d", "medium_black_40d", "opaque_80d", "sheer_white", "off");
+    public static final Set<String> HAIR_OUTLINE_MODES = Set.of(
+            "auto", "warm_skin", "cool_slate", "dark_indigo", "albedo_match", "off");
+    public static final Set<String> FEATURE_TOGGLES = Set.of("auto", "on", "off");
+
     public Set<Integer> hiddenMaterials = new HashSet<>();
+
+    public Map<String, String> materialCategoryOverrides = new LinkedHashMap<>();
+    public String stockingPreset = "auto";
+    public String hairOutlineMode = "auto";
+    public float faceOutlineScale = 1.0f;
+    public String bangsShadowMode = "auto";
+    public float bangsShadowOffsetScale = 1.0f;
+    public String throughHairMode = "auto";
+    public float throughHairAlphaOverride = -1.0f;
+    public float eyeLitScale = 1.0f;
 
     public static ModelConfigData load(File configFile) {
         if (!configFile.exists()) {
@@ -103,6 +124,16 @@ public class ModelConfigData {
         c.heldPmxRotY = this.heldPmxRotY;
         c.heldPmxRotZ = this.heldPmxRotZ;
         c.hiddenMaterials = this.hiddenMaterials == null ? new HashSet<>() : new HashSet<>(this.hiddenMaterials);
+        c.materialCategoryOverrides = this.materialCategoryOverrides == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(this.materialCategoryOverrides);
+        c.stockingPreset = this.stockingPreset;
+        c.hairOutlineMode = this.hairOutlineMode;
+        c.faceOutlineScale = this.faceOutlineScale;
+        c.bangsShadowMode = this.bangsShadowMode;
+        c.bangsShadowOffsetScale = this.bangsShadowOffsetScale;
+        c.throughHairMode = this.throughHairMode;
+        c.throughHairAlphaOverride = this.throughHairAlphaOverride;
+        c.eyeLitScale = this.eyeLitScale;
         return c;
     }
 
@@ -130,6 +161,16 @@ public class ModelConfigData {
         heldPmxRotY = clampOrDefault(heldPmxRotY, -360.0f, 360.0f, 0.0f);
         heldPmxRotZ = clampOrDefault(heldPmxRotZ, -360.0f, 360.0f, 0.0f);
         hiddenMaterials = normalizeHiddenMaterials(hiddenMaterials);
+        materialCategoryOverrides = normalizeCategoryOverrides(materialCategoryOverrides);
+        stockingPreset = normalizeEnum(stockingPreset, STOCKING_PRESETS, "auto");
+        hairOutlineMode = normalizeEnum(hairOutlineMode, HAIR_OUTLINE_MODES, "auto");
+        faceOutlineScale = clampOrDefault(faceOutlineScale, 0.0f, 2.0f, 1.0f);
+        bangsShadowMode = normalizeEnum(bangsShadowMode, FEATURE_TOGGLES, "auto");
+        bangsShadowOffsetScale = clampOrDefault(bangsShadowOffsetScale, 0.25f, 2.5f, 1.0f);
+        throughHairMode = normalizeEnum(throughHairMode, FEATURE_TOGGLES, "auto");
+        throughHairAlphaOverride = !Float.isFinite(throughHairAlphaOverride) || throughHairAlphaOverride < 0.0f
+                ? -1.0f : Math.min(0.75f, throughHairAlphaOverride);
+        eyeLitScale = clampOrDefault(eyeLitScale, 0.0f, 1.5f, 1.0f);
         return this;
     }
 
@@ -202,5 +243,25 @@ public class ModelConfigData {
             }
         }
         return normalized;
+    }
+
+    private static String normalizeEnum(String value, Set<String> allowed, String fallback) {
+        if (value == null || value.isBlank()) return fallback;
+        String lower = value.trim().toLowerCase(Locale.ROOT);
+        return allowed.contains(lower) ? lower : fallback;
+    }
+
+    private static Map<String, String> normalizeCategoryOverrides(Map<String, String> source) {
+        if (source == null || source.isEmpty()) return new LinkedHashMap<>();
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : source.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) continue;
+            String key = entry.getKey().trim().toLowerCase(Locale.ROOT);
+            String val = entry.getValue().trim().toLowerCase(Locale.ROOT);
+            if (!key.isEmpty() && STYLE_CATEGORIES.contains(val)) {
+                out.put(key, val);
+            }
+        }
+        return out;
     }
 }

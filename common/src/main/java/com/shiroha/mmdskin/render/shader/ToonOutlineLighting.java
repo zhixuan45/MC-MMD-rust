@@ -19,29 +19,72 @@ final class ToonOutlineLighting {
     private int baseBrightnessLocation;
     private int shadowBrightnessLocation;
     private int worldShadowSoftnessLocation;
+    private record OutlineLocations(
+            int enabled, int lightIntensity, int toonLevels, int transition, int shaderFlatness,
+            int baseBrightnessLocation, int shadowBrightnessLocation, int worldShadowSoftnessLocation,
+            int shadow, int direction, int usePack, int lightmap,
+            int specPower, int specIntensity, int rimPower, int rimIntensity
+    ) {}
+    private final java.util.Map<Integer, OutlineLocations> locationCache = new java.util.HashMap<>();
     private final GenericToonLighting generic = new GenericToonLighting();
     private ToonUniformBridge bridge;
 
     void select(int target, String source) {
-        program = target;
-        enabled = location("FollowLighting");
-        lightIntensity = location("LightIntensity");
-        toonLevels = location("ToonLevels");
-        transition = location("ToonTransitionSoftness");
-        shaderFlatness = location("ToonShaderFlatness");
-        baseBrightnessLocation = location("ToonBaseBrightness");
-        shadowBrightnessLocation = location("ToonShadowBrightness");
-        worldShadowSoftnessLocation = location("ToonWorldShadowSoftness");
-        shadow = location("ShadowColor");
-        direction = location("LightDir");
-        usePack = location("UsePackLighting");
-        lightmap = location("ToonLightmap");
-        specPower = location("SpecularPower");
-        specIntensity = location("SpecularIntensity");
-        rimPower = location("RimPower");
-        rimIntensity = location("RimIntensity");
-        generic.select(target);
-        bridge = source.isEmpty() ? null : new ToonUniformBridge(source);
+        select(target, source.isEmpty() ? null : new ToonUniformBridge(source));
+    }
+
+    void select(int target, ToonUniformBridge cachedBridge) {
+        if (program != target) {
+            program = target;
+            OutlineLocations loc = locationCache.computeIfAbsent(target, p -> new OutlineLocations(
+                    GL46C.glGetUniformLocation(p, "FollowLighting"),
+                    GL46C.glGetUniformLocation(p, "LightIntensity"),
+                    GL46C.glGetUniformLocation(p, "ToonLevels"),
+                    GL46C.glGetUniformLocation(p, "ToonTransitionSoftness"),
+                    GL46C.glGetUniformLocation(p, "ToonShaderFlatness"),
+                    GL46C.glGetUniformLocation(p, "ToonBaseBrightness"),
+                    GL46C.glGetUniformLocation(p, "ToonShadowBrightness"),
+                    GL46C.glGetUniformLocation(p, "ToonWorldShadowSoftness"),
+                    GL46C.glGetUniformLocation(p, "ShadowColor"),
+                    GL46C.glGetUniformLocation(p, "LightDir"),
+                    GL46C.glGetUniformLocation(p, "UsePackLighting"),
+                    GL46C.glGetUniformLocation(p, "ToonLightmap"),
+                    GL46C.glGetUniformLocation(p, "SpecularPower"),
+                    GL46C.glGetUniformLocation(p, "SpecularIntensity"),
+                    GL46C.glGetUniformLocation(p, "RimPower"),
+                    GL46C.glGetUniformLocation(p, "RimIntensity")));
+            enabled = loc.enabled;
+            lightIntensity = loc.lightIntensity;
+            toonLevels = loc.toonLevels;
+            transition = loc.transition;
+            shaderFlatness = loc.shaderFlatness;
+            baseBrightnessLocation = loc.baseBrightnessLocation;
+            shadowBrightnessLocation = loc.shadowBrightnessLocation;
+            worldShadowSoftnessLocation = loc.worldShadowSoftnessLocation;
+            shadow = loc.shadow;
+            direction = loc.direction;
+            usePack = loc.usePack;
+            lightmap = loc.lightmap;
+            specPower = loc.specPower;
+            specIntensity = loc.specIntensity;
+            rimPower = loc.rimPower;
+            rimIntensity = loc.rimIntensity;
+            generic.select(target);
+        }
+        bridge = cachedBridge;
+    }
+
+    void forget(int target) {
+        locationCache.remove(target);
+        generic.forget(target);
+        if (program == target) program = -1;
+    }
+
+    void clear() {
+        locationCache.clear();
+        generic.clear();
+        program = -1;
+        bridge = null;
     }
 
     void syncEnvironment(int source, Object identity, int block, int sky, boolean mainCopied, int main) {

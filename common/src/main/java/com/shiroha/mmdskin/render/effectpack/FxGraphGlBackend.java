@@ -9,6 +9,7 @@ final class FxGraphGlBackend implements FxRenderGraph.Backend<Integer> {
     private record Target(int framebuffer, int texture) { }
     private static final Map<String, Target> targets = new HashMap<>();
     private static FxEffect active;
+    private static FxRenderGraph compiled;
     private static int width, height;
     private final int destination;
     private final FxWorldGraph graph;
@@ -18,12 +19,14 @@ final class FxGraphGlBackend implements FxRenderGraph.Backend<Integer> {
     static void render(FxEffect effect, int framebuffer, int w, int h) {
         try (var state = new WorldColorEffect.State()) {
             if (active != effect || width != w || height != h) {
-                release(); active = effect; width = w; height = h;
+                release();
+                compiled = effect.graph().compile(w, h);
+                active = effect; width = w; height = h;
             }
             GL33C.glDisable(GL33C.GL_SCISSOR_TEST);
             GL33C.glDisable(GL33C.GL_FRAMEBUFFER_SRGB);
             GL33C.glColorMaski(0, true, true, true, true);
-            effect.graph().compile(w, h).execute(Map.of("scene", framebuffer), new FxGraphGlBackend(framebuffer, effect.graph()));
+            compiled.execute(Map.of("scene", framebuffer), new FxGraphGlBackend(framebuffer, effect.graph()));
         } catch (RuntimeException e) {
             release();
             EffectPackRuntime.get().problem("graph:" + effect.id(), "世界 FX 图执行失败: " + e.getMessage());
@@ -77,6 +80,6 @@ final class FxGraphGlBackend implements FxRenderGraph.Backend<Integer> {
     }
     static void release() {
         for (Target target : targets.values()) { GL33C.glDeleteFramebuffers(target.framebuffer()); GL33C.glDeleteTextures(target.texture()); }
-        targets.clear(); active = null; width = height = 0;
+        targets.clear(); compiled = null; active = null; width = height = 0;
     }
 }

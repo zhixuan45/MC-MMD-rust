@@ -10,8 +10,7 @@ final class TerrainShadowBinding {
 
     private int[] boundUnits = new int[0], previousTextures = new int[0], previousSamplers = new int[0];
     private int softSampler;
-    private int uniformProgram = -1;
-    private ProgramUniforms uniforms;
+    private final java.util.Map<Integer, ProgramUniforms> uniformCache = new java.util.HashMap<>();
 
     private record ProgramUniforms(int flag, int transmissionFlag, int sampler,
                                    int translucent, int color, int albedo) {}
@@ -84,17 +83,17 @@ final class TerrainShadowBinding {
     }
 
     private ProgramUniforms uniforms(int program) {
-        if (uniformProgram != program || uniforms == null) {
-            uniformProgram = program;
-            uniforms = new ProgramUniforms(
-                    GL46C.glGetUniformLocation(program, "ToonTerrainShadowEnabled"),
-                    GL46C.glGetUniformLocation(program, "ToonTerrainShadowTransmissionEnabled"),
-                    GL46C.glGetUniformLocation(program, "ToonTerrainShadowDepth"),
-                    GL46C.glGetUniformLocation(program, "ToonTerrainShadowTranslucentDepth"),
-                    GL46C.glGetUniformLocation(program, "ToonTerrainShadowColor"),
-                    GL46C.glGetUniformLocation(program, "Sampler0"));
-        }
-        return uniforms;
+        return uniformCache.computeIfAbsent(program, p -> new ProgramUniforms(
+                GL46C.glGetUniformLocation(p, "ToonTerrainShadowEnabled"),
+                GL46C.glGetUniformLocation(p, "ToonTerrainShadowTransmissionEnabled"),
+                GL46C.glGetUniformLocation(p, "ToonTerrainShadowDepth"),
+                GL46C.glGetUniformLocation(p, "ToonTerrainShadowTranslucentDepth"),
+                GL46C.glGetUniformLocation(p, "ToonTerrainShadowColor"),
+                GL46C.glGetUniformLocation(p, "Sampler0")));
+    }
+
+    void forget(int program) {
+        uniformCache.remove(program);
     }
 
     void close() {
@@ -113,7 +112,6 @@ final class TerrainShadowBinding {
         close();
         if (softSampler != 0) GL46C.glDeleteSamplers(softSampler);
         softSampler = 0;
-        uniformProgram = -1;
-        uniforms = null;
+        uniformCache.clear();
     }
 }

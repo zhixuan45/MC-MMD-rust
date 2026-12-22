@@ -24,8 +24,15 @@ public record FxMaterialData(FxEffect effect, int selection, int[] textures,
     public static FxMaterialData capture(int index, String name) {
         EffectPackRuntime runtime = EffectPackRuntime.active();
         if (runtime == null || !runtime.enabled()) return NONE;
-        FxEffect effect = runtime.materialEffect(index, name);
-        if (effect == null) return NONE;
+        return runtime.captureMaterial(index, name);
+    }
+
+    static FxMaterialData resolve(EffectPackRuntime runtime, FxEffect effect, int selection, int index, String name) {
+        return resolve(runtime, effect, selection, index, name, null);
+    }
+
+    static FxMaterialData resolve(EffectPackRuntime runtime, FxEffect effect, int selection, int index, String name,
+                                  com.shiroha.mmdskin.config.ModelConfigData modelConfig) {
         int[] textures = new int[CHANNELS.length];
         if (effect.kind() == FxEffect.Kind.RAY_MATERIAL) {
             for (int i = 0; i < CHANNELS.length; i++) {
@@ -41,12 +48,12 @@ public record FxMaterialData(FxEffect effect, int selection, int[] textures,
         int sdfTex = 0;
         boolean leather = false;
         if (effect.kind() == FxEffect.Kind.STYLE_PACK && effect.stylePack() != null) {
-            resolved = effect.stylePack().resolveMaterial(index, name);
+            resolved = effect.stylePack().resolveMaterial(index, name, modelConfig);
             leather = FxEffect.StylePackData.hasLeatherHint(name);
             if (resolved.rampTexture() != null) rampTex = runtime.texture(effect, resolved.rampTexture());
             if (resolved.useSdf() && resolved.sdfTexture() != null) sdfTex = runtime.texture(effect, resolved.sdfTexture());
         }
-        return new FxMaterialData(effect, runtime.program().selection(effect), textures, resolved, rampTex, sdfTex, leather);
+        return new FxMaterialData(effect, selection, textures, resolved, rampTex, sdfTex, leather);
     }
 
     public int kind() {

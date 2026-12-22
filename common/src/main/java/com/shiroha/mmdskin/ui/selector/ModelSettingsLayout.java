@@ -5,6 +5,7 @@ final class ModelSettingsLayout {
     private static final int EYE_HEIGHT = 48;
     private static final int CARD_HEIGHT = 35;
     private static final int TAIL_HEIGHT = 42;
+    private static final int STYLE_HEIGHT = 144;
     private static final int PMX_HEIGHT = 38;
     private static final int PROP_OPTIONS_HEIGHT = 104;
     private static final int QUICK_HEIGHT = 47;
@@ -12,10 +13,12 @@ final class ModelSettingsLayout {
     private static final int TRANSFORM_HEIGHT = 38 + HeldPmxTransformControl.values().length * TRANSFORM_ROW_HEIGHT;
     private static final int SECTION_GAP = 4;
     private static final int CONTENT_HEIGHT = EYE_HEIGHT + CARD_HEIGHT * 2 + PMX_HEIGHT * 2
-            + TAIL_HEIGHT + QUICK_HEIGHT + TRANSFORM_HEIGHT + PROP_OPTIONS_HEIGHT + SECTION_GAP * 8;
+            + TAIL_HEIGHT + STYLE_HEIGHT + QUICK_HEIGHT + TRANSFORM_HEIGHT + PROP_OPTIONS_HEIGHT + SECTION_GAP * 9;
     final UiRect panel, header, viewport, scrollTrack, scrollThumb;
     final UiRect eyeCard, eyeToggle, eyeSlider, scaleCard, scaleSlider;
     final UiRect heldBlockCard, heldBlockSlider, tailCard, tailIdleToggle, tailMovementToggle;
+    final UiRect styleCard, styleStockingBtn, styleHairOutlineBtn, styleBangsBtn, styleThroughHairBtn;
+    final UiRect styleFaceOutlineSlider, styleEyeLitSlider;
     final UiRect mainPmxCard, mainPmxPrev, mainPmxValue, mainPmxNext;
     final UiRect heldPmxCard, heldPmxPrev, heldPmxValue, heldPmxNext;
     final UiRect heldPmxTransformCard, heldPmxTransformReset;
@@ -88,7 +91,14 @@ final class ModelSettingsLayout {
         tailCard = new UiRect(viewport.x, heldPmxOptionsCard.bottom() + SECTION_GAP, cardWidth, TAIL_HEIGHT);
         tailIdleToggle = new UiRect(tailCard.right() - 34, tailCard.y + 16, 26, 9);
         tailMovementToggle = new UiRect(tailCard.right() - 34, tailCard.y + 30, 26, 9);
-        quickCard = new UiRect(viewport.x, tailCard.bottom() + SECTION_GAP, cardWidth, QUICK_HEIGHT);
+        styleCard = new UiRect(viewport.x, tailCard.bottom() + SECTION_GAP, cardWidth, STYLE_HEIGHT);
+        styleStockingBtn = new UiRect(styleCard.x + 4, styleCard.y + 15, cardWidth - 8, 16);
+        styleHairOutlineBtn = new UiRect(styleCard.x + 4, styleStockingBtn.bottom() + 3, cardWidth - 8, 16);
+        styleBangsBtn = new UiRect(styleCard.x + 4, styleHairOutlineBtn.bottom() + 3, cardWidth - 8, 16);
+        styleThroughHairBtn = new UiRect(styleCard.x + 4, styleBangsBtn.bottom() + 3, cardWidth - 8, 16);
+        styleFaceOutlineSlider = new UiRect(styleCard.x + 4, styleThroughHairBtn.bottom() + 14, cardWidth - 8, 8);
+        styleEyeLitSlider = new UiRect(styleCard.x + 4, styleFaceOutlineSlider.bottom() + 16, cardWidth - 8, 8);
+        quickCard = new UiRect(viewport.x, styleCard.bottom() + SECTION_GAP, cardWidth, QUICK_HEIGHT);
         int quickWidth = (quickCard.w - 4) / 2;
         quickSlotButtons = new UiRect[4];
         for (int i = 0; i < quickSlotButtons.length; i++) {

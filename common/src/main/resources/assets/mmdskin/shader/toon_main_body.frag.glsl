@@ -54,6 +54,26 @@ float toonSkinFacing(vec3 n, vec3 pos) {
     return saturate(dot(n, toonViewDirection(pos)));
 }
 
+// 色调、阴影、主光、高光、双向边缘光和方向，与 Blender 卡渲节点组共用参数。
+uniform vec4 MmdCel[7];
+
+vec3 mmdCelLight(vec3 lit, vec3 raw, vec3 n, vec3 viewDir) {
+    if (MmdCel[0].w < 0.5) return lit;
+    const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+    float real = smoothstep(0.48, 0.96, dot(lit, luma) / max(dot(raw, luma), 0.04));
+    float fake = smoothstep(-0.12, 0.055, dot(n, MmdCel[2].xyz));
+    float band = mix(real, fake, MmdCel[2].w);
+    vec3 shadow = mix(vec3(1.0), MmdCel[1].rgb, (1.0 - band) * MmdCel[1].w);
+    shadow += vec3(0.8, 0.32, 0.04) * band * (1.0 - band) * MmdCel[5].w;
+    vec3 base = max((lit - 0.5) * MmdCel[6].z + 0.5, vec3(0.0)) * MmdCel[0].rgb * (MmdCel[0].w - 1.0);
+    int channel = int(MmdCel[6].w);
+    float mask = channel == 0 ? 1.0 : raw[clamp(channel - 1, 0, 2)];
+    float spec = smoothstep(0.94, 0.985, dot(n, MmdCel[3].xyz)) * mask * MmdCel[3].w;
+    float side = dot(n.xy, MmdCel[6].xy);
+    vec3 rim = MmdCel[4].rgb * (0.18 + 0.82 * max(side, 0.0)) + MmdCel[5].rgb * max(-side, 0.0);
+    return base * shadow + spec + rim * pow(1.0 - clamp(dot(n, viewDir), 0.0, 1.0), MmdCel[4].w);
+}
+
 void main() {
 #ifdef MMD_BATCH_MATERIALS
     mmdLoadMaterial();
@@ -99,9 +119,19 @@ void main() {
     }
 
     vec3 albedo = mmdFxAlbedo(texColor.rgb * MaterialColor.rgb, texCoord0);
+    float skinGlow = SkinMaterial ? clamp(SkinEmission, 0.0, 1.0) : 0.0;
+    float neonGlow = 0.0;
+#ifdef MMD_FX_STYLEPACK
+    if (mmdFxStyleEnabled()) {
+        int category = int(FxStyleMaterialParams.x + 0.5);
+        bool skin = SkinMaterial && (category == 0 || category == 1 || category == 4);
+        skinGlow = skin ? (SkinEmission > 0.0 ? skinGlow : FxStyleSkinGlow) : 0.0;
+        if (category == 9) neonGlow = clamp(FxStyleHairColor.w, 0.0, 2.0);
+    }
+#endif
     if (SkinGlowCapture != 0) {
         if (SkinGlowCapture == 1 && finalAlpha < 0.5) discard;
-        if (SkinGlowCapture == 2 && !SkinMaterial) discard;
+        if (SkinGlowCapture == 2 && skinGlow <= 0.0 && neonGlow <= 0.0) discard;
         if (SkinGlowCapture == 1) {
             toonOutput0 = vec4(0.0);
             return;
@@ -110,7 +140,7 @@ void main() {
         float ndotv = toonSkinFacing(captureNormal, viewPos);
         // 整发光体底光 + 正对镜头微微发散：正对相机时发散最强，掠射轮廓自然回落。
         float facingGlow = mix(0.12, 1.0, pow(ndotv, 1.4));
-        vec3 glow = pow(max(albedo, vec3(0.0)), vec3(2.2)) * clamp(SkinEmission, 0.0, 1.0) * finalAlpha * facingGlow;
+        vec3 glow = pow(max(albedo, vec3(0.0)), vec3(2.2)) * (skinGlow * facingGlow + neonGlow) * finalAlpha;
         float weight = dot(glow, vec3(0.2126, 0.7152, 0.0722));
         toonOutput0 = vec4(glow, weight * gl_FragCoord.z);
         return;
@@ -170,8 +200,7 @@ void main() {
         linearColor += pow(max(albedo, vec3(0.0)), vec3(2.2)) * emission;
         finalColor = pow(linearColor, vec3(1.0 / 2.2));
     }
-    if (SkinMaterial && SkinEmission > 0.0) {
-        float skinGlow = clamp(SkinEmission, 0.0, 1.0);
+    if (skinGlow > 0.0) {
         float ndotv = toonSkinFacing(normal, viewPos);
         // 整发光体本体自发光：保持通透底光，正对镜头处更柔润，强余量压缩防止亮部泛白。
         float bodyFacing = mix(0.60, 1.0, smoothstep(0.05, 0.95, ndotv));
@@ -190,6 +219,19 @@ void main() {
         finalColor = mmdFxStyleToneMap(finalColor);
     }
     finalColor = mmdFxColor(vec4(finalColor, finalAlpha)).rgb;
+    finalColor = mmdCelLight(finalColor, albedo, normal, toonViewDirection(viewPos));
+#ifdef MMD_FX_STYLEPACK
+    if (mmdFxStyleEnabled()) {
+        float throughHairFactor = mmdFxStyleThroughHairFactor(viewPos);
+        if (throughHairFactor < 0.0) {
+            discard;
+        }
+        if (throughHairFactor > 0.0) {
+            finalColor = mix(finalColor, max(finalColor, vec3(0.18)), 0.15);
+            finalAlpha *= throughHairFactor;
+        }
+    }
+#endif
 #ifdef TOON_LIGHTING_DEBUG
     finalColor = toonLightingDebugColor(finalColor, normal);
 #endif

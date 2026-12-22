@@ -127,7 +127,7 @@ final class OpenGlModelRenderer {
         RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_SUB_MESH_FETCH, subMeshTimer);
 
         boolean useToon = initializeToonShaderIfNeeded(!isGuiScene, context != null && context.isWorldScene());
-        if (!useToon && com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.get().enabled()) {
+        if (!useToon && com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.get().requiresToon()) {
             com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.get().problem("surface-route",
                     "当前光影输出协议或程序编译未通过，模型效果未应用；可在效果包诊断和客户端日志中检查。");
         }
@@ -222,7 +222,7 @@ final class OpenGlModelRenderer {
     private static boolean initializeToonShaderIfNeeded(boolean irisEntityScene, boolean worldScene) {
         // 阴影通道必须保留 Iris 的深度输出程序，跳过 Toon 与描边。
         if (IRIS.isShadowPass() || (!ConfigManager.isToonRenderingEnabled()
-                && !com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.get().enabled())) {
+                && !com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.get().requiresToon())) {
             return false;
         }
 
@@ -579,16 +579,18 @@ final class OpenGlModelRenderer {
     }
 
     private static void drawSubMeshes(OpenGlModelInstance target, Minecraft minecraft) {
-        drawSubMeshes(target, minecraft, null);
+        drawSubMeshes(target, minecraft, null, null);
     }
 
-    private static void drawSubMeshes(OpenGlModelInstance target, Minecraft minecraft, ToonShaderBase eyeShader) {
+    private static void drawSubMeshes(OpenGlModelInstance target, Minecraft minecraft, ToonShaderBase eyeShader, RenderScene context) {
         long timer = RenderPerformanceProfiler.get().startTimer();
         try {
         int missingTextureId = minecraft.getTextureManager()
                 .getTexture(TextureManager.INTENTIONAL_MISSING_TEXTURE)
                 .getId();
         boolean firstPerson = GL46C.glGetInteger(GL46C.GL_ELEMENT_ARRAY_BUFFER_BINDING) == target.firstPersonIndexBufferObject;
+        boolean guiScene = context != null && context.isInventoryScene();
+        boolean paperDoll = context != null && context.isPaperDoll();
         var cpuInputs = TranslucentDrawOrder.Inputs.cpu(
                 target.posBuffer, target.vertexBufferObject, target.vertexCount, target.modelViewMatBuff,
                 target.projMatBuff, target.nativeUpdateRevisionValue(),
@@ -613,7 +615,7 @@ final class OpenGlModelRenderer {
                         eyeShader.setEyeMaterialMask(material == null ? 0.0f : material.eyeEmissionMaskMode());
                     }
                 }, target.currentTranslucentOrder,
-                cpuInputs);
+                cpuInputs, guiScene, paperDoll);
         } finally {
             RenderPerformanceProfiler.get().endTimer(target.currentProfileScene.bodySection, timer);
         }
@@ -739,9 +741,9 @@ final class OpenGlModelRenderer {
 
             var fxRuntime = com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.active();
             boolean styleActive = fxRuntime != null && fxRuntime.enabled() && fxRuntime.program().hasStylePack();
-            if ((OpenGlModelInstance.toonConfig.isOutlineEnabled() || styleActive)
+            if ((OpenGlModelInstance.toonConfig.isOutlineEnabled() || (styleActive && fxRuntime.needsStyleOutline()))
                     && (context == null || context.allowsOutline())) {
-                renderOutlinePass(target);
+                renderOutlinePass(target, context != null && context.isInventoryScene());
             }
             if (target.shouldRenderPelvisVeil(context)) {
                 target.renderPelvisVeil(deliverStack, context, light.intensity(),
@@ -772,7 +774,7 @@ final class OpenGlModelRenderer {
         }
     }
 
-    private static void renderOutlinePass(OpenGlModelInstance target) {
+    private static void renderOutlinePass(OpenGlModelInstance target, boolean guiScene) {
         MeshLodPolicy.Decision decision = target.currentLodDecision;
         if (decision != null && decision.skipOutline()) {
             return;
@@ -781,8 +783,8 @@ final class OpenGlModelRenderer {
         int outlineLod = firstPerson ? 0 : (decision != null
                 ? Math.min(decision.outlineLod(), Math.max(0, target.lodLevelCount - 1))
                 : target.currentMainLod);
-        boolean splitOutline = decision == null || decision.allowSplitOutline();
-        boolean allowSupersampling = decision == null || decision.allowOutlineSupersampling();
+        boolean splitOutline = !guiScene && (decision == null || decision.allowSplitOutline());
+        boolean allowSupersampling = !guiScene && (decision == null || decision.allowOutlineSupersampling());
         boolean switchLod = !firstPerson
                 && outlineLod != target.currentMainLod
                 && target.outlineSubMeshDataBuf != null
@@ -849,17 +851,37 @@ final class OpenGlModelRenderer {
         try {
             var fxRuntime = com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.active();
             boolean styleActive = fxRuntime != null && fxRuntime.enabled() && fxRuntime.program().hasStylePack();
+            boolean allowScreenSpaceStyle = context == null || !context.isInventoryScene();
             target.bindEyeEmission(OpenGlModelInstance.toonShaderCpu, target.vertexCount,
                     OpenGlModelInstance.toonConfig.getEyeEmission(),
                     OpenGlModelInstance.toonConfig.getEyeEmission() > 0.0f || styleActive);
-            try (var styleDepth = com.shiroha.mmdskin.render.outline.StyleDepthPass.open(
-                    OpenGlModelInstance.toonShaderCpu, () -> drawSkinGlow(target, minecraft, true))) {
-                drawSubMeshes(target, minecraft, OpenGlModelInstance.toonShaderCpu);
-            }
-            if (OpenGlModelInstance.toonConfig.getSkinEmission() > 0.0f) {
-                com.shiroha.mmdskin.render.outline.SkinGlowPass.draw(OpenGlModelInstance.toonShaderCpu,
-                        () -> drawSkinGlow(target, minecraft, true),
-                        () -> drawSkinGlow(target, minecraft, false));
+            boolean hasThroughHair = allowScreenSpaceStyle && styleActive && fxRuntime.needsStyleThroughHair()
+                    && SubMeshDrawHelper.hasAnyStyleThroughHair(target.subMeshDataBuf, target.subMeshCount,
+                            target.mats, target::effectiveMaterialAlpha, target.materialMorphData());
+            boolean hasStyleHair = allowScreenSpaceStyle && styleActive && fxRuntime.needsStyleHairDepth()
+                    && SubMeshDrawHelper.hasAnyStyleHair(target.subMeshDataBuf, target.subMeshCount,
+                            target.mats, target::effectiveMaterialAlpha, target.materialMorphData());
+            Runnable fullDepthDraw = allowScreenSpaceStyle && styleActive
+                    && (fxRuntime.program().hasStyleDepthRim() || hasThroughHair)
+                    ? () -> drawSkinGlow(target, minecraft, true) : null;
+            Runnable hairDepthDraw = hasStyleHair ? () -> drawStyleHairDepth(target, minecraft) : null;
+            try (var styleDepth = allowScreenSpaceStyle
+                    ? com.shiroha.mmdskin.render.outline.StyleDepthPass.open(
+                            OpenGlModelInstance.toonShaderCpu, fullDepthDraw, hairDepthDraw)
+                    : null) {
+                drawSubMeshes(target, minecraft, OpenGlModelInstance.toonShaderCpu, context);
+                if (hasThroughHair) {
+                    drawStyleThroughHair(target, minecraft);
+                }
+                if (allowScreenSpaceStyle
+                        && (OpenGlModelInstance.toonConfig.getSkinEmission() > 0.0f
+                                || (styleActive && fxRuntime.program().hasStyleGlow()))
+                        && SubMeshDrawHelper.hasAnySkinOrNeonGlow(target.subMeshDataBuf, target.subMeshCount,
+                                target.mats, target::effectiveMaterialAlpha, target.materialMorphData())) {
+                    com.shiroha.mmdskin.render.outline.SkinGlowPass.draw(OpenGlModelInstance.toonShaderCpu,
+                            () -> drawSkinGlow(target, minecraft, true),
+                            () -> drawSkinGlow(target, minecraft, false));
+                }
             }
         } finally {
             try {
@@ -901,6 +923,44 @@ final class OpenGlModelRenderer {
                 GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.activeIndexBufferObject);
             }
         }
+    }
+
+    private static void drawStyleHairDepth(OpenGlModelInstance target, Minecraft minecraft) {
+        int missing = minecraft.getTextureManager().getTexture(TextureManager.INTENTIONAL_MISSING_TEXTURE).getId();
+        boolean firstPerson = target.activeIndexBufferObject == target.firstPersonIndexBufferObject;
+        MeshLodPolicy.Decision decision = target.currentLodDecision;
+        int depthLod = !firstPerson && decision != null
+                ? Math.min(decision.outlineLod(), Math.max(0, target.lodLevelCount - 1))
+                : target.currentMainLod;
+        boolean switchLod = !firstPerson
+                && depthLod != target.currentMainLod
+                && target.outlineSubMeshDataBuf != null
+                && target.lodIndexBuffers != null
+                && depthLod < target.lodIndexBuffers.length;
+        ByteBuffer subMeshes = target.subMeshDataBuf;
+        try {
+            if (switchLod) {
+                target.outlineSubMeshDataBuf.clear();
+                target.nativeBackendPort().batchGetSubMeshDataForLod(
+                        target.nativeModelHandle(), target.outlineSubMeshDataBuf, depthLod, false);
+                GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.lodIndexBuffers[depthLod]);
+                subMeshes = target.outlineSubMeshDataBuf;
+            }
+            SubMeshDrawHelper.drawStyleHairDepth(subMeshes, target.subMeshCount, target.indexElementSize,
+                    target.indexType, id -> target.mats[id].tex == 0 ? missing : target.mats[id].tex,
+                    target::effectiveMaterialAlpha, target.mats, target.materialMorphData());
+        } finally {
+            if (switchLod) {
+                GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.activeIndexBufferObject);
+            }
+        }
+    }
+
+    private static void drawStyleThroughHair(OpenGlModelInstance target, Minecraft minecraft) {
+        int missing = minecraft.getTextureManager().getTexture(TextureManager.INTENTIONAL_MISSING_TEXTURE).getId();
+        SubMeshDrawHelper.drawStyleThroughHair(target.subMeshDataBuf, target.subMeshCount, target.indexElementSize,
+                target.indexType, id -> target.mats[id].tex == 0 ? missing : target.mats[id].tex,
+                target::effectiveMaterialAlpha, target.mats, target.materialMorphData());
     }
 
     private static float diagnosticOutlineAlpha(OpenGlModelInstance target, int id, float baseAlpha) {

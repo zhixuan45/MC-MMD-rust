@@ -43,7 +43,8 @@ public final class PaperDollRenderer {
 
     private record CacheKey(Object player, Object model, Object screen, int guiWidth, int guiHeight,
                             double guiScale, Object position, int offsetX, int offsetY, float scale,
-                            Object rotation, boolean toon, boolean outline, float heldItemScale) { }
+                            Object rotation, boolean toon, boolean outline, float heldItemScale,
+                            Object effectKey) { }
 
     public static void releaseCache() { FRAME_CACHE.close(); }
 
@@ -167,7 +168,9 @@ public final class PaperDollRenderer {
 
         int fps = ConfigManager.getPaperDollRefreshMode().framesPerSecond;
         // GUI Toon owns its shader and depth; the cache still checks the actual host target.
-        boolean cacheWithShaders = ConfigManager.isToonRenderingEnabled()
+        var fxRuntime = com.shiroha.mmdskin.render.effectpack.EffectPackRuntime.get();
+        boolean cacheWithShaders = (ConfigManager.isToonRenderingEnabled()
+                || fxRuntime.willRequireToon(RenderScene.PAPERDOLL, modelName))
                 && !"false".equalsIgnoreCase(System.getProperty("mmdskin.paperDollIrisCache"));
         if (fps > 0 && player.getMainHandItem().isEmpty() && player.getOffhandItem().isEmpty()
                 && (!com.shiroha.mmdskin.compat.iris.IrisCompat.isIrisShaderActive() || cacheWithShaders)) {
@@ -179,7 +182,8 @@ public final class PaperDollRenderer {
                     ConfigManager.getPaperDollPosition(), ConfigManager.getPaperDollOffsetX(),
                     ConfigManager.getPaperDollOffsetY(), ConfigManager.getPaperDollScale(),
                     ConfigManager.getPaperDollRotationMode(), ConfigManager.isToonRenderingEnabled(),
-                    ConfigManager.isToonOutlineEnabled(), ModelConfigManager.getConfig(modelName).heldItemScale);
+                    ConfigManager.isToonOutlineEnabled(), ModelConfigManager.peekConfig(modelName).heldItemScale,
+                    fxRuntime.paperDollCacheKey(modelName));
             if (FRAME_CACHE.render(key, fps, System.nanoTime(),
                     () -> renderPrepared(guiGraphics, player, tickDelta, modelName, modelData, sharedPose))) return;
         } else {
@@ -270,7 +274,7 @@ public final class PaperDollRenderer {
                 );
             }
 
-            float heldItemScale = ModelConfigManager.getConfig(modelName).heldItemScale;
+            float heldItemScale = ModelConfigManager.peekConfig(modelName).heldItemScale;
             long itemTimer = RenderPerformanceProfiler.get().startTimer();
             ItemRenderHelper.renderItems(
                     player,
